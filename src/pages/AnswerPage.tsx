@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { castUrl } from '../lib/castLinks';
+import { openCast } from '../lib/openCast';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { Repeat2, MoreVertical, Trash2, Globe, Lock, EyeOff, X } from 'lucide-react';
 import Header from '../components/Header';
@@ -334,7 +336,7 @@ const AnswerPage: React.FC = () => {
               <div className='ap-engagement-right'>
                 {answerCastHash && (
                   <a
-                    href={`https://farcaster.xyz/${authorName}/${answerCastHash.substring(0, 10)}`}
+                    href={castUrl(answerCastHash)}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="ap-farcaster-link"
@@ -469,10 +471,7 @@ const AnswerPage: React.FC = () => {
                         isAnonymous={false}
                         createdAt={new Date(reply.timestamp).getTime()}
                         onClick={() => {
-                          window.open(
-                            `https://farcaster.xyz/${reply.author.username}/${reply.hash.substring(0, 10)}`,
-                            '_blank'
-                          );
+                          void openCast(reply.hash);
                         }}
                       />
                     ))}

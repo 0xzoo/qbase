@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { sdk } from '@farcaster/miniapp-sdk';
+import { sdk } from '@farcasterorg/miniapp-sdk';
 import { miniAppFetch } from '../lib/miniAppAuth';
 import { Loader2, AlertCircle, Copy, Check, ExternalLink } from 'lucide-react';
 import Header from '../components/Header';

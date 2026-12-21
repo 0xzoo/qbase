@@ -38,9 +38,8 @@ export default defineConfig({
           'vendor-wagmi': ['wagmi'],
           'vendor-flaunch': ['@flaunch/sdk'],
           'vendor-farcaster': [
-            '@farcaster/frame-sdk',
-            '@farcaster/miniapp-sdk',
-            '@farcaster/miniapp-wagmi-connector',
+            '@farcasterorg/miniapp-sdk',
+            '@farcasterorg/miniapp-wagmi-connector',
             '@farcaster/snap',
           ],
         },

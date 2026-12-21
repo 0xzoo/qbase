@@ -1,10 +1,10 @@
 /**
  * useFarcasterMiniAppAuth — encapsulates the Farcaster MiniApp side of
  * AuthContext: detection (`sdk.isInMiniApp()`), the sign-in on mount when
- * there's an SDK user context (`src/lib/miniAppAuth.ts`: a saved session, the
- * host wallet's signature, or Quick Auth), the four lifecycle SDK event
+ * there's an SDK user context (`src/lib/miniAppAuth.ts`: a saved session, or
+ * the host's own sign-in checked against our node), the four lifecycle SDK event
  * handlers (miniAppAdded/Removed, notifications enabled/disabled) that
- * keep the parent state in sync with what the user does in Warpcast, and
+ * keep the parent state in sync with what the user does in the host client, and
  * the `addMiniApp` action.
  *
  * Kept module-level the way the original AuthContext did: a single
@@ -12,9 +12,12 @@
  * re-mounts that the SDK can trigger when the host webview restarts.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { sdk } from '@farcaster/miniapp-sdk';
+import { sdk } from '@farcasterorg/miniapp-sdk';
 import { getMiniAppToken, miniAppFetch } from '../../lib/miniAppAuth';
 import type { User } from './types';
+
+/** How long the first screen waits for sign-in before showing the signed-out app. */
+const SIGN_IN_GRACE_MS = 1500;
 
 // Module-level — survives React re-mounts triggered by the SDK
 let miniAppStatusFetchedGlobal = false;
@@ -115,7 +118,10 @@ export function useFarcasterMiniAppAuth(deps: MiniAppAuthDeps): FarcasterMiniApp
           sdk.actions.ready({ disableNativeGestures: true });
 
           // Sign in after ready(): the host's splash screen is gone by the
-          // time the wallet may be asked to sign.
+          // time it may ask the person to confirm. A saved session answers at
+          // once; a confirmation can take as long as the person does, so the
+          // app is not held behind it. Until it lands the person is signed
+          // out, with the sign-in button in the header.
           if (context && context.user) {
             const miniAppUser = {
               username: context.user.username,
@@ -123,13 +129,11 @@ export function useFarcasterMiniAppAuth(deps: MiniAppAuthDeps): FarcasterMiniApp
               pfpUrl: context.user.pfpUrl,
               displayName: context.user.displayName,
             };
-            try {
-              const token = await getMiniAppToken();
-              setUser({ ...miniAppUser, quickAuthToken: token });
-            } catch (tokenError) {
-              console.error('Mini app sign-in failed:', tokenError);
-              setUser(miniAppUser);
-            }
+            const signedIn = getMiniAppToken().then(
+              token => { setUser({ ...miniAppUser, quickAuthToken: token }); },
+              reason => { console.warn('Mini app: not signed in.', reason instanceof Error ? reason.message : reason); },
+            );
+            await Promise.race([signedIn, new Promise(resolve => setTimeout(resolve, SIGN_IN_GRACE_MS))]);
           }
         }
       } catch (error) {

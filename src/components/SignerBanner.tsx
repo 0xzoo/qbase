@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { X, Link as LinkIcon } from 'lucide-react';
-import { sdk } from '@farcaster/miniapp-sdk';
+import { sdk } from '@farcasterorg/miniapp-sdk';
 import { useAuth } from '../context/AuthContext';
 import './SignerBanner.css';
 

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { sdk } from '@farcaster/miniapp-sdk';
+import { sdk } from '@farcasterorg/miniapp-sdk';
 import LoadingAnimation from '../components/LoadingAnimation';
 
 type LookupResult =

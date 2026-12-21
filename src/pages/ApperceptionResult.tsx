@@ -1,7 +1,7 @@
 /**
  * /apperception/result — mini-app result page.
  *
- * Loads session via /api/apperception/session?sid=X (apiClient: Quick Auth in
+ * Loads session via /api/apperception/session?sid=X (apiClient: the mini app session in
  * the miniapp, the web session token in a browser) and shows:
  *   - 3D cube (drag to rotate) + diverging meters
  *   - Style badge with confidence band

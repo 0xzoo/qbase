@@ -17,7 +17,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { sdk } from '@farcaster/miniapp-sdk';
+import { sdk } from '@farcasterorg/miniapp-sdk';
 import { Copy, Lock, Share2 } from 'lucide-react';
 import Header from '../components/Header';
 import LoadingAnimation from '../components/LoadingAnimation';
@@ -26,7 +26,7 @@ import { DIM_LABEL, SPOKE_ORDER, type ValuesAxis } from '../lib/valuesDims';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../hooks/useToast';
 import { apiClient } from '../lib/apiClient';
-import { buildComposeIntentUrl } from '../lib/clientCast';
+import { openCastComposer } from '../lib/castComposer';
 import './ValuesResult.css';
 import './ValuesCompare.css';
 
@@ -204,10 +204,10 @@ export default function ValuesCompare() {
         await sdk.actions.composeCast({ text, embeds: [url] });
         return;
       } catch {
-        // fall through to the web intent
+        // fall through to qbase's own composer
       }
     }
-    window.open(buildComposeIntentUrl(text, url), '_blank', 'noopener,noreferrer');
+    openCastComposer({ text, embedUrl: url });
   }, [isMiniApp]);
 
   const copy = useCallback(async (url: string) => {

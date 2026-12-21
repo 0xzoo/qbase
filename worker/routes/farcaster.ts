@@ -12,6 +12,7 @@
  */
 
 import { isAccountId, farcasterFidOf } from '../services/accounts/AccountService';
+import { castUrl } from '../../src/lib/castLinks';
 import { RateLimitService } from '../services/RateLimitService';
 import { accountStanding, standingRefusal } from '../services/StandingService';
 import { initFarcasterData } from '../services/farcaster';
@@ -175,7 +176,7 @@ export async function handleFarcasterRoutes(request: Request, env: Env): Promise
             entity_type: entityType,
             entity_id: entityId,
             cast_hash: result.hash,
-            cast_url: `https://farcaster.xyz/${result.author_fid}/${result.hash}`,
+            cast_url: castUrl(result.hash),
             caster_fid: result.author_fid,
           });
 

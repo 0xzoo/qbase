@@ -9,6 +9,7 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { castUrl } from '../lib/castLinks';
 import { Link } from 'react-router-dom';
 import { Loader2, Sparkles, ExternalLink } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -59,7 +60,7 @@ const ResponseCard: React.FC<{ r: CouncilResponse }> = ({ r }) => (
     {r.cast_hash && (
       <a
         className="council-cast-link"
-        href={`https://farcaster.xyz/~/conversations/${r.cast_hash}`}
+        href={castUrl(r.cast_hash)}
         target="_blank"
         rel="noopener noreferrer"
       >

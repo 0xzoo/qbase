@@ -1,0 +1,93 @@
+/* CastComposer: the draft area inside the shared modal card (PasskeySignInModal.css). */
+
+.cast-composer {
+  max-width: 460px;
+  text-align: left;
+}
+
+.cast-composer .passkey-modal-title {
+  text-align: left;
+}
+
+.cast-composer .passkey-modal-subtitle {
+  text-align: left;
+}
+
+.cast-composer-text {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 132px;
+  padding: 14px;
+  border: 1px solid rgba(0, 0, 0, 0.14);
+  border-radius: 12px;
+  background: #fafafa;
+  color: #1f2937;
+  font-family: var(--font-body);
+  font-size: 16px;
+  line-height: 1.45;
+  resize: vertical;
+  outline: none;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.cast-composer-text:focus {
+  border-color: var(--accent-color, #7c3aed);
+  background: #ffffff;
+}
+
+.cast-composer-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  margin: 8px 2px 16px;
+  font-size: 13px;
+  color: #6b7280;
+}
+
+.cast-composer-embed {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cast-composer-count {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.cast-composer-count-over {
+  color: #dc2626;
+  font-weight: 600;
+}
+
+.cast-composer-link {
+  box-sizing: border-box;
+  text-decoration: none;
+  margin-bottom: 10px;
+}
+
+.cast-composer .passkey-modal-btn-primary:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+[data-theme="dark"] .cast-composer-text {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: #333;
+  color: #f0f0f0;
+}
+
+[data-theme="dark"] .cast-composer-text:focus {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: #8b5cf6;
+}
+
+[data-theme="dark"] .cast-composer-meta {
+  color: #999;
+}
+
+[data-theme="dark"] .cast-composer-count-over {
+  color: #f87171;
+}

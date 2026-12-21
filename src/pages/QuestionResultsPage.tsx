@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { composeCast } from '../lib/clientCast';
 import { useParams, useNavigate } from 'react-router-dom';
 import Header from '../components/Header';
 import LoadingAnimation from '../components/LoadingAnimation';
@@ -100,9 +101,6 @@ const QuestionResultsPage: React.FC = () => {
     }
   };
 
-  const castUrl = data
-    ? `https://farcaster.xyz/~/compose?text=${encodeURIComponent(data.question.stem)}&embeds[]=${encodeURIComponent(resultsUrl)}`
-    : '#';
 
   const winnerCount = data
     ? data.distribution.reduce((max, row) => Math.max(max, row.count), 0)
@@ -197,14 +195,12 @@ const QuestionResultsPage: React.FC = () => {
               >
                 Answer this question
               </button>
-              <a
+              <button
                 className="results-action"
-                href={castUrl}
-                target="_blank"
-                rel="noopener noreferrer"
+                onClick={() => { void composeCast({ text: data.question.stem, embedUrl: resultsUrl }); }}
               >
                 Cast results
-              </a>
+              </button>
               <button className="results-action" onClick={handleCopy}>
                 {copied ? 'Copied ✓' : 'Copy link'}
               </button>

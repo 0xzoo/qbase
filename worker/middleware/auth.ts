@@ -41,7 +41,7 @@ export interface AuthRateLimitResult {
  * Flexible authentication middleware
  * 
  * Supports multiple authentication methods:
- * 1. JWT (MiniApp) - Authorization: Bearer <jwt>
+ * 1. Mini app protocol token - Authorization: Bearer hqa1.…
  * 2. Session token (Web) - Authorization: Bearer <session>
  * 
  * @param request - The incoming request
@@ -99,7 +99,7 @@ async function authenticateCredentials(request: Request, env: Env): Promise<Auth
   if (authHeader && authHeader.startsWith('Bearer ')) {
     const token = authHeader.split(' ')[1];
     
-    // Try a mini app token first (protocol token or Quick Auth JWT)
+    // Try a mini app protocol token first
     const jwtResult = await authService.verifyMiniAppToken(token);
     if (jwtResult.valid) {
       return {

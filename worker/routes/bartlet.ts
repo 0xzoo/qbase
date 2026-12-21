@@ -79,7 +79,7 @@ export async function handleBartletSnap(
 ): Promise<Response> {
   const url = new URL(request.url);
 
-  // CORS preflight — the snap emulator at farcaster.xyz does a cross-origin
+  // CORS preflight — a snap emulator does a cross-origin
   // fetch to this worker and requires the allow-origin/methods headers.
   if (request.method === 'OPTIONS') {
     return new Response(null, { status: 204, headers: CORS_HEADERS });
@@ -338,8 +338,8 @@ async function authenticateFid(
   if (!authHeader?.startsWith('Bearer ')) {
     return jsonResponse({ error: 'Missing Authorization header' }, 401);
   }
-  // Whatever the mini app holds: its qbase session, a protocol token or a
-  // Quick Auth JWT. All of them resolve to the account's fid.
+  // Whatever the mini app holds: its qbase session or a protocol token.
+  // Both resolve to the account's fid.
   const auth = await requireFlexibleAuth(request, env);
   if (!auth.authenticated || !auth.fid) {
     return jsonResponse({ error: 'Invalid token' }, 401);

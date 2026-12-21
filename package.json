@@ -24,11 +24,10 @@
   "dependencies": {
     "@cf-wasm/resvg": "^0.3.3",
     "@chenglou/pretext": "^0.0.1",
-    "@farcaster/frame-sdk": "^0.1.12",
     "@farcaster/hub-nodejs": "^0.15.9",
-    "@farcaster/miniapp-sdk": "^0.2.1",
-    "@farcaster/miniapp-wagmi-connector": "^1.1.0",
     "@farcaster/snap": "^2.2.0",
+    "@farcasterorg/miniapp-sdk": "0.4.0",
+    "@farcasterorg/miniapp-wagmi-connector": "3.0.0",
     "@farcasterorg/quick-auth": "0.2.0",
     "@flaunch/sdk": "^0.9.9",
     "@tanstack/react-query": "^5.90.16",

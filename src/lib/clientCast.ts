@@ -5,16 +5,17 @@
  * existing question). Three concerns:
  *
  *   1. Signer status — is the user's own server-side signer available? If so
- *      the server casts as the user; if not, the user casts from their own
- *      Farcaster client (miniapp composeCast / web share-intent).
+ *      the server casts as the user; if not, a mini app hands the draft to
+ *      its host client and the web opens qbase's own composer, which leads
+ *      to /hypersnap to authorise a key.
  *   2. Miniapp composeCast + anchoring the resulting hash via
  *      POST /api/queries/:id/cast-hash.
- *   3. Web share-intent (farcaster.xyz/~/compose), including the tab
- *      pre-open trick so a popup blocker doesn't eat the composer when the
- *      open happens after a multi-second await.
+ *   3. `composeCast`: the one way to put a draft in front of the person.
+ *      qbase never sends anyone to another client's composer.
  */
 
-import { sdk } from '@farcaster/miniapp-sdk';
+import { sdk } from '@farcasterorg/miniapp-sdk';
+import { openCastComposer, type CastDraft } from './castComposer';
 
 /**
  * true = approved signer confirmed, false = confirmed none,
@@ -46,11 +47,11 @@ export async function fetchApprovedSignerStatus(token: string | null): Promise<S
 /**
  * Pick the cast path from a resolved signer status.
  *   - Confirmed signer → server casts as the user.
- *   - Confirmed no signer → client casts (composeCast / share-intent).
+ *   - Confirmed no signer → the composer (the host's in a mini app, qbase's on the web).
  *   - Unknown → miniapp: client (composeCast always works there);
  *               web: server (it knows the truth and has its own fallbacks;
- *               a share-intent tab for a user who does have a signer would
- *               be a silent regression).
+ *               a composer for a user who does have a signer would be a
+ *               silent regression).
  */
 export function shouldClientCast(status: SignerStatus, isMiniApp: boolean): boolean {
   if (status === true) return false;
@@ -120,66 +121,20 @@ export async function anchorCastHash(
   }
 }
 
-/** farcaster.xyz compose intent with prefilled text + embed. */
-export function buildComposeIntentUrl(text: string, embedUrl: string): string {
-  return `https://farcaster.xyz/~/compose?text=${encodeURIComponent(text)}&embeds[]=${encodeURIComponent(embedUrl)}`;
-}
-
 /**
- * Open a blank tab *synchronously* from a click handler and keep the handle.
- * Browsers only honor window.open within a few seconds of user activation;
- * the question-create request takes longer than that, so a tab opened after
- * it is popup-blocked (silently). Open first, navigate later.
- *
- * Deliberately no 'noopener' feature — it makes window.open return null.
- * The opener is severed by hand instead.
+ * Put a draft in front of the person in the composer they are in: the host
+ * client's inside a mini app, qbase's own on the web. Nothing is published
+ * until they say so. Resolves with the cast hash in a mini app (null if
+ * cancelled); on the web the composer reports through `onCast`. Pass
+ * `isMiniApp` when the caller knows; otherwise the host is asked.
  */
-export function preopenComposeTab(): Window | null {
-  try {
-    const tab = window.open('about:blank', '_blank');
-    if (tab) tab.opener = null;
-    return tab;
-  } catch {
-    return null;
+export async function composeCast(draft: CastDraft, isMiniApp?: boolean): Promise<string | null> {
+  const inHost = isMiniApp ?? await sdk.isInMiniApp().catch(() => false);
+  if (inHost && draft.embedUrl) {
+    const hash = await composeCastInMiniApp({ text: draft.text, embedUrl: draft.embedUrl });
+    if (hash) draft.onCast?.(hash);
+    return hash;
   }
-}
-
-/**
- * Point a pre-opened tab (or a fresh one) at the compose intent. Also copies
- * "text + url" to the clipboard as a fallback for pasting into another
- * client; clipboard failures are ignored.
- */
-export async function openWebComposeIntent(
-  tab: Window | null,
-  text: string,
-  embedUrl: string,
-): Promise<void> {
-  const composeUrl = buildComposeIntentUrl(text, embedUrl);
-  let opened = false;
-  if (tab && !tab.closed) {
-    try {
-      tab.location.href = composeUrl;
-      opened = true;
-    } catch {
-      /* fall through to a fresh open */
-    }
-  }
-  if (!opened) {
-    const fresh = window.open(composeUrl, '_blank', 'noopener,noreferrer');
-    opened = !!fresh;
-  }
-  try {
-    await navigator.clipboard.writeText(`${text}\n\n${embedUrl}`);
-  } catch {
-    /* clipboard unavailable — ignore */
-  }
-}
-
-/** Close a pre-opened tab that will not be used (create failed, etc.). */
-export function discardComposeTab(tab: Window | null): void {
-  try {
-    if (tab && !tab.closed) tab.close();
-  } catch {
-    /* ignore */
-  }
+  openCastComposer(draft);
+  return null;
 }

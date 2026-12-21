@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import type { ReactNode } from 'react';
-import { sdk } from '@farcaster/miniapp-sdk';
+import { sdk } from '@farcasterorg/miniapp-sdk';
 import { apiClient } from '../lib/apiClient';
 import { getMiniAppToken, clearMiniAppSession } from '../lib/miniAppAuth';
 import { useFarcasterMiniAppAuth, resetMiniAppStatusFetched } from './auth/useFarcasterMiniAppAuth';
@@ -355,7 +355,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
   // Resolve the account id once per token for sessions that did not go
   // through a login flow this page load (restored from localStorage, mini
-  // app Quick Auth on mount).
+  // app sign-in on mount).
   const currentToken = getAuthToken();
   useEffect(() => {
     if (!currentToken || identityFetchedFor.current === currentToken) return;

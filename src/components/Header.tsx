@@ -321,7 +321,7 @@ const Header: React.FC<HeaderProps> = ({ showBack, backLabel = 'Back', onBack, t
             )}
           </div>
         ) : isMiniApp ? (
-          // In a Farcaster client the host signs the person in (Quick Auth).
+          // In a host client the host signs the person in (src/lib/miniAppAuth.ts).
           <button
             className="sign-in-btn"
             onClick={() => login()}

@@ -4,7 +4,7 @@
  * Backs the three quizzes that historically only existed as Farcaster snaps:
  *   /quiz/apperception  /quiz/values  /quiz/bartlet
  *
- * Sign-in is required (any web sign-in, or MiniApp Quick Auth). Session sid is
+ * Sign-in is required (any web sign-in, or the mini app's). Session sid is
  * persisted in localStorage so a page reload mid-quiz resumes in place.
  *
  * On completion, navigates to each quiz's existing result page:

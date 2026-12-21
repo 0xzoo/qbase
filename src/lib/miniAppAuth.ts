@@ -1,25 +1,36 @@
 /**
- * The mini app's bearer token: who the person is, proven without Farcaster's
- * auth server wherever the host client allows it.
+ * The mini app's bearer token: who the person is, proven by the host client
+ * and checked against our own Hypersnap node. Farcaster's servers are not
+ * asked: there is no Quick Auth here.
  *
  * In order:
  *   1. A qbase session from an earlier visit (localStorage, 7 days). Silent.
- *   2. A protocol token: the host's wallet signs a Sign-In with Ethereum
- *      message naming the account, and the worker checks the signing address
- *      against our own Hypersnap node and trades the token for a session
- *      (`POST /api/auth/miniapp/session`). The wallet is asked only when the
- *      worker has already said this address belongs to the account
- *      (`GET /api/auth/miniapp/link`), so nobody is shown a signature request
- *      that would be refused; and not again for a day after they decline one.
- *   3. Quick Auth (`sdk.quickAuth`, Farcaster's server), so a client whose
- *      wallet is not tied to the account, or a person who declines to sign,
- *      still gets in the way they did before.
+ *   2. The host's own sign-in, `sdk.actions.signIn`: the account's key signs a
+ *      Sign In with Farcaster message over our nonce, and the worker checks
+ *      that key against the node and answers with a session
+ *      (`POST /api/auth/miniapp/siwf`). In Terminus this is a Face ID
+ *      confirmation and no wallet opens; Quilcast signs with the custody
+ *      address. Tried once when the app opens.
+ *   3. The host's wallet, a protocol token (the fork's `sdk.protocolAuth`;
+ *      format in `protocolToken.ts`, `POST /api/auth/miniapp/session`). Only
+ *      when the person taps sign in, never when a page loads: in Terminus a
+ *      wallet request opens the wallet picker or sends the person out to
+ *      their wallet app. The wallet is asked to sign only after the worker
+ *      has said its address belongs to the account
+ *      (`GET /api/auth/miniapp/link`).
  *
- * This is farcasterorg/miniapps' `sdk.protocolAuth`, done against the SDK the
- * app already loads instead of swapping the whole SDK for the fork's; the
- * token format lives in `protocolToken.ts`.
+ * Accounts made on Hypersnap (FID of 2^32 or more): Quilcast signs step 2
+ * for them, Terminus does not and says so on screen. So such an account is
+ * never asked when the app opens; when the person taps sign in, step 2 is
+ * tried and a refusal moves on to step 3, where in Terminus they pick their
+ * Terminus account in the wallet picker.
+ *
+ * A declined sign-in is not asked for again for a day unless the person taps
+ * sign in. Requests made while a sign-in is waiting on the person go out
+ * signed-out rather than wait for it. Host rules this follows:
+ * docs.onterminus.com/mini-apps, quilcast.com/developers/mini-apps.
  */
-import { sdk } from '@farcaster/miniapp-sdk';
+import { sdk } from '@farcasterorg/miniapp-sdk';
 import { stringToHex } from 'viem';
 import { protocolMessage, encodeProtocolToken } from './protocolToken';
 
@@ -28,12 +39,16 @@ const DECLINED_KEY = 'qbase_miniapp_sign_declined';
 
 /** A stored session this close to expiry is not handed out. */
 const RENEW_MARGIN_MS = 60_000;
-/** After a declined (or refused) signature the wallet is not asked again for this long, unless the person asks to sign in. */
+/** After a declined sign-in the person is not asked again for this long, unless they ask to sign in. */
 const DECLINED_FOR_MS = 24 * 60 * 60 * 1000;
 /** A host that never answers a wallet call must not hang sign-in. */
 const WALLET_CALL_TIMEOUT_MS = 8_000;
-/** How long the person has to answer the signature request. */
-const SIGN_TIMEOUT_MS = 90_000;
+/** How long the person has to answer a sign-in or signature request (a trip to a wallet app takes a while). */
+const SIGN_TIMEOUT_MS = 120_000;
+/** How long a request waits for a sign-in in progress before going out signed-out. */
+const REQUEST_WAIT_MS = 1_500;
+/** Accounts made on Hypersnap start here; they exist on no chain. */
+const NATIVE_FID_MIN = 2 ** 32;
 
 interface StoredSession {
   fid: number;
@@ -45,11 +60,22 @@ interface WalletProvider {
   request(args: { method: string; params?: unknown }): Promise<unknown>;
 }
 
+/** A way in either produced a session, was declined by the person, or could not be used. */
+type Attempt = { token: string } | { declined: true } | { unavailable: true };
+
 export interface MiniAppTokenOptions {
-  /** The person asked to sign in: ask the wallet even if they declined recently. */
+  /** The person asked to sign in: ask again even if they declined recently, and offer the wallet. */
   interactive?: boolean;
-  /** Skip the stored session and get a new token. */
+  /** Skip the stored session and sign in afresh. */
   force?: boolean;
+}
+
+/** Thrown when there is no session and none can be had without the person asking for it. */
+export class NotSignedInError extends Error {
+  constructor(message = 'Not signed in') {
+    super(message);
+    this.name = 'NotSignedInError';
+  }
 }
 
 function readSession(fid: number): StoredSession | null {
@@ -110,12 +136,47 @@ function withTimeout<T>(work: Promise<T>, ms: number, what: string): Promise<T> 
   });
 }
 
+/** Keep the session the worker answered with, if it is one for this account. */
+async function sessionFrom(res: Response, fid: number): Promise<Attempt> {
+  if (!res.ok) return { unavailable: true };
+  const session = await res.json() as { sessionToken?: string; expiresAt?: number; fid?: number };
+  if (typeof session.sessionToken !== 'string' || typeof session.expiresAt !== 'number' || session.fid !== fid) return { unavailable: true };
+  writeSession({ fid, token: session.sessionToken, expiresAt: session.expiresAt });
+  return { token: session.sessionToken };
+}
+
+const postJson = (path: string, body: unknown) => fetch(path, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+});
+
+/** The host's own sign-in: the account's key signs, our node is asked whose key it is. */
+async function hostSignIn(fid: number): Promise<Attempt> {
+  const issued = await fetch('/api/auth/siwe/nonce');
+  if (!issued.ok) return { unavailable: true };
+  const { nonce } = await issued.json() as { nonce?: string };
+  if (typeof nonce !== 'string') return { unavailable: true };
+
+  let signed: { message: string; signature: string };
+  try {
+    signed = await withTimeout(sdk.actions.signIn({ nonce, acceptAuthAddress: true }), SIGN_TIMEOUT_MS, 'sign-in');
+  } catch (error) {
+    // The person said no: that is an answer. Anything else (a host without
+    // the action, a timeout) is not, and another way in may still work.
+    return (error as { name?: string } | null)?.name === 'SignIn.RejectedByUser' ? { declined: true } : { unavailable: true };
+  }
+  return sessionFrom(await postJson('/api/auth/miniapp/siwf', { message: signed.message, signature: signed.signature }), fid);
+}
+
 async function walletAddress(provider: WalletProvider): Promise<`0x${string}` | null> {
   const listed = await withTimeout(provider.request({ method: 'eth_accounts' }), WALLET_CALL_TIMEOUT_MS, 'eth_accounts')
     .catch(() => []) as string[];
+  // No wallet connected yet: this is where the host shows its wallet picker.
+  // The person may take their time there.
   const accounts = Array.isArray(listed) && listed.length > 0
     ? listed
-    : await withTimeout(provider.request({ method: 'eth_requestAccounts' }), WALLET_CALL_TIMEOUT_MS, 'eth_requestAccounts') as string[];
+    : await withTimeout(provider.request({ method: 'eth_requestAccounts' }), SIGN_TIMEOUT_MS, 'eth_requestAccounts') as string[];
   const address = Array.isArray(accounts) ? accounts[0] : undefined;
   return typeof address === 'string' && /^0x[0-9a-fA-F]{40}$/.test(address) ? (address as `0x${string}`) : null;
 }
@@ -131,24 +192,24 @@ async function walletChainId(provider: WalletProvider): Promise<number> {
   }
 }
 
-/**
- * Sign in through the host's wallet. Null whenever that cannot work or was
- * declined: no wallet, an address the account does not vouch for, the node
- * unreachable, a refused signature. The caller falls back to Quick Auth.
- */
-async function protocolSession(fid: number, interactive: boolean): Promise<string | null> {
-  if (!interactive && declinedRecently(fid)) return null;
-
+/** Sign in through the host's wallet. Only ever called because the person asked to sign in. */
+async function walletSignIn(fid: number): Promise<Attempt> {
   const provider = await withTimeout(sdk.wallet.getEthereumProvider(), WALLET_CALL_TIMEOUT_MS, 'wallet')
     .catch(() => undefined) as WalletProvider | undefined;
-  if (!provider) return null;
-  const address = await walletAddress(provider);
-  if (!address) return null;
+  if (!provider) return { unavailable: true };
+  let address: `0x${string}` | null;
+  try {
+    address = await walletAddress(provider);
+  } catch {
+    // Closed the wallet picker, or it never answered.
+    return { declined: true };
+  }
+  if (!address) return { unavailable: true };
 
   // Ask the worker first: a wallet the account does not vouch for is never asked to sign.
   const link = await fetch(`/api/auth/miniapp/link?fid=${fid}&address=${address}`);
-  if (!link.ok) return null;
-  if (!((await link.json()) as { linked?: boolean }).linked) return null;
+  if (!link.ok) return { unavailable: true };
+  if (!((await link.json()) as { linked?: boolean }).linked) return { unavailable: true };
 
   const message = protocolMessage({
     domain: window.location.host,
@@ -165,55 +226,63 @@ async function protocolSession(fid: number, interactive: boolean): Promise<strin
       'signature',
     ) as `0x${string}`;
   } catch {
-    // Declined, or left unanswered: do not ask again on every visit.
-    markDeclined(fid);
-    return null;
+    return { declined: true };
   }
-
-  const res = await fetch('/api/auth/miniapp/session', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ token: encodeProtocolToken(message, signature) }),
-  });
-  if (!res.ok) {
-    // Signed and still refused (401): asking again would only repeat it.
-    if (res.status === 401) markDeclined(fid);
-    return null;
-  }
-  const session = await res.json() as { sessionToken?: string; expiresAt?: number; fid?: number };
-  if (typeof session.sessionToken !== 'string' || typeof session.expiresAt !== 'number' || session.fid !== fid) return null;
-  writeSession({ fid, token: session.sessionToken, expiresAt: session.expiresAt });
-  return session.sessionToken;
+  return sessionFrom(await postJson('/api/auth/miniapp/session', { token: encodeProtocolToken(message, signature) }), fid);
 }
 
 let pending: Promise<string> | undefined;
+/** The app-opens attempt is made once per page load; later background requests do not prompt again. */
+let askedOnLoad = false;
+
+/** Test hook: forget that this page load already asked. */
+export function resetMiniAppAuthForTests(): void {
+  askedOnLoad = false;
+  pending = undefined;
+}
 
 async function acquire(options: MiniAppTokenOptions): Promise<string> {
-  if (!(await sdk.isInMiniApp())) throw new Error('Not in a mini app');
+  if (!(await sdk.isInMiniApp())) throw new NotSignedInError('Not in a mini app');
   const context = await sdk.context;
   const fid = context?.user?.fid;
-  if (!fid) throw new Error('The mini app host did not say who the user is');
+  if (!fid) throw new NotSignedInError('The mini app host did not say who the user is');
 
   if (!options.force) {
     const saved = readSession(fid);
     if (saved) return saved.token;
   }
 
-  try {
-    const token = await protocolSession(fid, options.interactive === true);
-    if (token) return token;
-  } catch (error) {
-    console.warn('[miniAppAuth] wallet sign-in unavailable, using Quick Auth:', error);
+  const interactive = options.interactive === true;
+  const native = fid >= NATIVE_FID_MIN;
+  if (!interactive) {
+    // Not every host signs in an account made on Hypersnap, and one that
+    // does not says so on screen: not something to show when a page loads.
+    if (askedOnLoad || native || declinedRecently(fid)) throw new NotSignedInError();
+    askedOnLoad = true;
   }
 
-  // The SDK types `force` as a string; any truthy value forces a new token.
-  const { token } = await sdk.quickAuth.getToken(options.force ? { force: 'true' } : undefined);
-  return token;
+  const viaHost = await hostSignIn(fid).catch((): Attempt => ({ unavailable: true }));
+  if ('token' in viaHost) return viaHost.token;
+  // For an account made on Hypersnap a refusal may be the host's, not the
+  // person's: the wallet is still to try.
+  if ('declined' in viaHost && !(native && interactive)) {
+    markDeclined(fid);
+    throw new NotSignedInError('Sign-in declined');
+  }
+
+  if (interactive) {
+    const viaWallet = await walletSignIn(fid).catch((): Attempt => ({ unavailable: true }));
+    if ('token' in viaWallet) return viaWallet.token;
+    if ('declined' in viaWallet) throw new NotSignedInError('Sign-in declined');
+  }
+
+  throw new NotSignedInError(interactive ? 'This client could not sign you in' : undefined);
 }
 
 /**
  * The bearer for this mini app user. Concurrent callers share one attempt, so
- * the wallet is asked at most once however many requests are waiting.
+ * the person is asked at most once however many requests are waiting.
+ * Rejects with NotSignedInError when there is no session and none may be asked for.
  */
 export function getMiniAppToken(options: MiniAppTokenOptions = {}): Promise<string> {
   if (!pending) {
@@ -230,20 +299,30 @@ function withBearer(init: RequestInit | undefined, token: string): RequestInit {
   return { ...init, headers };
 }
 
+/** The bearer if it can be had soon: a request does not sit behind a sign-in the person has yet to answer. */
+function tokenSoon(): Promise<string | null> {
+  const token = getMiniAppToken().catch(() => null);
+  return Promise.race([token, new Promise<null>(resolve => setTimeout(() => resolve(null), REQUEST_WAIT_MS))]);
+}
+
 /**
- * `fetch` with the mini app bearer. A 401 on a stored session (expired early,
- * or revoked) drops it and tries once more with a fresh token.
+ * `fetch` with the mini app bearer. Signed out, the request goes without one
+ * and the server answers for an anonymous caller. A 401 on a stored session
+ * (expired early, or revoked) drops it and tries once more with a fresh one.
  */
 export async function miniAppFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-  const token = await getMiniAppToken();
+  const token = await tokenSoon();
+  if (!token) return fetch(input, init);
   const response = await fetch(input, withBearer(init, token));
   if (response.status !== 401) return response;
 
   const context = await sdk.context;
   const fid = context?.user?.fid;
   if (!fid || readSession(fid)?.token !== token) return response;
+  // The session died under a signed-in person: worth asking the host once more.
   clearMiniAppSession();
-  const fresh = await getMiniAppToken().catch(() => null);
+  askedOnLoad = false;
+  const fresh = await tokenSoon();
   if (!fresh || fresh === token) return response;
   return fetch(input, withBearer(init, fresh));
 }

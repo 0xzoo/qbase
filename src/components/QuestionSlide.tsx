@@ -1,8 +1,10 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { castUrl } from '../lib/castLinks';
+import { openCast } from '../lib/openCast';
 import { createPortal } from 'react-dom';
 import { Link, useLocation } from 'react-router-dom';
 import { MessageCircle, MessageCircleDashed, Eye, ChevronDown, RefreshCw, ChartColumn, Info, GitFork, Ghost } from 'lucide-react';
-import { sdk } from '@farcaster/miniapp-sdk';
+import { sdk } from '@farcasterorg/miniapp-sdk';
 import QuestionRenderer from './QuestionRenderer';
 import PollLockBanner from './PollLockBanner';
 import WaveStrip from './WaveStrip';
@@ -40,8 +42,8 @@ import {
   questionSnapUrl,
   pollSnapUrl,
   composeCastInMiniApp,
+  composeCast,
   anchorCastHash,
-  openWebComposeIntent,
 } from '../lib/clientCast';
 import { notifyContributed } from '../lib/handlePrompt';
 import './QuestionSlide.css';
@@ -562,9 +564,9 @@ const QuestionSlide: React.FC<QuestionSlideProps> = ({
   //   - poll (a wave in play)             → @polls bot, the poll format's voice
   //   - anon question, its author asking  → @4n0n bot; never the user's account
   //   - question + approved signer        → server casts as the user
-  //   - question, no signer               → the user's own client: miniapp
-  //     composeCast (hash anchored via /cast-hash) or web share-intent tab
-  //     (unanchored, v1)
+  //   - question, no signer               → miniapp: the host's composer (hash
+  //     anchored via /cast-hash); web: qbase's composer, which sends the
+  //     person to authorise a key and then casts and anchors as above
   const shareQuestionToFarcaster = async () => {
     if (isSharingToFarcaster) return;
     setIsSharingToFarcaster(true);
@@ -586,8 +588,7 @@ const QuestionSlide: React.FC<QuestionSlideProps> = ({
       const castText = withOptions.length > MAX_Q_LENGTH ? question.stem : withOptions;
 
       if (question.casthash) {
-        if (isMiniApp) await composeCastInMiniApp({ text: castText, embedUrl: shareEmbedUrl });
-        else await openWebComposeIntent(null, castText, shareEmbedUrl);
+        await composeCast({ text: castText, embedUrl: shareEmbedUrl }, isMiniApp);
         return;
       }
 
@@ -601,8 +602,13 @@ const QuestionSlide: React.FC<QuestionSlideProps> = ({
           if (!castHash) return; // cancelled / composer failed — not an error
           await anchorCastHash(question.id, castHash, token);
         } else {
-          await openWebComposeIntent(null, castText, shareEmbedUrl);
-          showToast('Composer opened in a new tab', 'success');
+          await composeCast({
+            text: castText,
+            embedUrl: shareEmbedUrl,
+            entity: { type: 'query', id: question.id, includeSnap: isSnapRenderable(question) },
+            // Refresh so casthash appears
+            onCast: () => { setTimeout(() => window.location.reload(), 1500); },
+          }, false);
           return;
         }
       } else {
@@ -653,11 +659,10 @@ const QuestionSlide: React.FC<QuestionSlideProps> = ({
     return [{ label: 'Share to Farcaster', onSelect: shareQuestionToFarcaster }];
   })();
 
-  /** Your own named answer, as your own cast: the client composer only, never Anon. */
+  /** Your own named answer, as your own cast: a composer you confirm in, never Anon. */
   const shareAnswerToFarcaster = async (answerText: string) => {
     const text = answerText.length > MAX_Q_LENGTH ? `${answerText.slice(0, MAX_Q_LENGTH - 1)}…` : answerText;
-    if (isMiniApp) await composeCastInMiniApp({ text, embedUrl: shareEmbedUrl });
-    else await openWebComposeIntent(null, text, shareEmbedUrl);
+    await composeCast({ text, embedUrl: shareEmbedUrl }, isMiniApp);
   };
 
   // ── Fetch MC results ──
@@ -985,7 +990,7 @@ const QuestionSlide: React.FC<QuestionSlideProps> = ({
                   </button>
                 ) : (
                   <a
-                    href={`https://farcaster.xyz/~/conversations/${question.casthash}`}
+                    href={castUrl(question.casthash)}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="icon-btn"
@@ -1313,10 +1318,7 @@ const QuestionSlide: React.FC<QuestionSlideProps> = ({
                   createdAt={new Date(reply.timestamp).getTime()}
                   questionText={question.stem}
                   onClick={() => {
-                    window.open(
-                      `https://farcaster.xyz/${reply.author.username}/${reply.hash.substring(0, 10)}`,
-                      '_blank'
-                    );
+                    void openCast(reply.hash);
                   }}
                 />
               ))}

@@ -1,13 +1,15 @@
 /**
- * Mini app sign-in without Farcaster's auth server: the host wallet signs a
- * protocol token (a SIWE message naming the FID), the worker checks the
- * signing address against the node and trades the token for a session.
+ * Mini app sign-in without Farcaster's servers. Two proofs, one check:
+ *   - the host's Sign In with Farcaster message (`/api/auth/miniapp/siwf`),
+ *   - a protocol token from the host's wallet (`/api/auth/miniapp/session`),
+ * and for both the worker asks the node whether the signing address is the
+ * account's custody or auth address, then gives a session.
  *
  * Covers each way an address can belong to an account (custody, native
- * custody, auth address, a verified address a trusted app added), each
- * refusal (stranger, untrusted verifier, wrong domain, expired, too long a
- * life, replay, not a protocol token), the node being down (503, never a
- * refusal), and the token used directly as a bearer.
+ * custody, auth address), each refusal (stranger, a merely verified address
+ * whichever app added it, wrong domain, expired, too long a life, replay, a
+ * Quick Auth JWT), the node being down (503, never a refusal), and the token
+ * used directly as a bearer.
  *
  * Real signatures from local keys; the node is a scripted global fetch. The
  * tokens are built by the app's own builder (src/lib/protocolToken.ts), which
@@ -17,10 +19,12 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { env } from 'cloudflare:test';
 import { privateKeyToAccount, generatePrivateKey } from 'viem/accounts';
+import { createSiweMessage } from 'viem/siwe';
 import { createMessage, encodeToken } from '@farcasterorg/quick-auth/token';
 import { protocolMessage, encodeProtocolToken, type ProtocolMessageParameters } from '../../src/lib/protocolToken';
 import migration from '../../migrations/0076_accounts.sql?raw';
 import { handleHypersnapRoutes } from '../../worker/routes/hypersnap';
+import { handleAccountRoutes } from '../../worker/routes/account';
 import { requireFlexibleAuth } from '../../worker/middleware/auth';
 import { resetAuthClients } from '../../worker/services/AuthService';
 import { _resetAccountCaches } from '../../worker/services/accounts/AccountService';
@@ -103,9 +107,20 @@ async function tokenFor(who: Wallet, fid: number, over: Partial<ProtocolMessageP
 }
 const link = (who: Wallet, fid: number) => call(`/api/auth/miniapp/link?fid=${fid}&address=${who.address}`);
 const trade = (token: unknown) => call('/api/auth/miniapp/session', { method: 'POST', body: JSON.stringify({ token }) });
+
+/** The host's own sign-in: a Sign In with Farcaster message over a nonce of ours, as a client writes it. */
+async function hostSignIn(who: Wallet, fid: number, over: { domain?: string; nonce?: string; resources?: string[]; chainId?: number } = {}) {
+  const nonce = over.nonce ?? (await (await handleAccountRoutes(new Request(`${ORIGIN}/api/auth/siwe/nonce`, { headers: { 'CF-Connecting-IP': `10.3.0.${Math.floor(Math.random() * 250)}` } }), testEnv))!.json() as { nonce: string }).nonce;
+  const message = createSiweMessage({
+    domain: over.domain ?? 'qbase.tech', uri: `${ORIGIN}/`, address: who.address, chainId: over.chainId ?? 10, nonce, version: '1',
+    statement: 'Farcaster Auth', resources: over.resources ?? [`farcaster://fid/${fid}`],
+  });
+  return { message, signature: await who.signMessage({ message }) };
+}
+const siwf = (body: unknown) => call('/api/auth/miniapp/siwf', { method: 'POST', body: JSON.stringify(body) });
 const whoAmI = (token: string) => requireFlexibleAuth(new Request(`${ORIGIN}/x`, { headers: { Authorization: `Bearer ${token}` } }), testEnv);
 
-describe('Mini app sign-in with a protocol token', () => {
+describe('Mini app sign-in, checked against our node', () => {
   beforeAll(async () => {
     _resetAccountCaches();
     resetHypersnapFailover();
@@ -201,13 +216,50 @@ describe('Mini app sign-in with a protocol token', () => {
     expect(await trade(await tokenFor(authWallet, AUTH_FID))).toMatchObject({ status: 200, body: { fid: AUTH_FID, method: 'authAddress' } });
   });
 
-  it('accepts a verified address the Farcaster app added, and refuses one another app added', async () => {
-    expect((await link(verifiedWallet, VERIFIED_FID)).body).toEqual({ linked: true, method: 'verified' });
-    expect(await trade(await tokenFor(verifiedWallet, VERIFIED_FID))).toMatchObject({ status: 200, body: { fid: VERIFIED_FID, method: 'verified' } });
+  it('does not sign in a merely verified address, whether the Farcaster app or another app added it', async () => {
+    // Any app holding one of the account's signers can attach a wallet as
+    // verified. That must not open the account, and no app is trusted with it.
+    for (const [who, fid] of [[verifiedWallet, VERIFIED_FID], [untrustedWallet, UNTRUSTED_FID]] as const) {
+      expect((await link(who, fid)).body).toEqual({ linked: false, reason: 'unlinked' });
+      expect(await trade(await tokenFor(who, fid))).toMatchObject({ status: 401, body: { error: 'invalid_token' } });
+      expect(await siwf(await hostSignIn(who, fid))).toMatchObject({ status: 403, body: { error: 'not_account_address' } });
+    }
+  });
 
-    // Any app holding a signer can add a verification: that alone must not open the account.
-    expect((await link(untrustedWallet, UNTRUSTED_FID)).body).toEqual({ linked: false, reason: 'untrusted_verifier' });
-    expect(await trade(await tokenFor(untrustedWallet, UNTRUSTED_FID))).toMatchObject({ status: 401, body: { error: 'invalid_token' } });
+  it('signs in with the host\'s own sign-in: the account key, checked against our node and nothing else', async () => {
+    asked.length = 0;
+    const r = await siwf(await hostSignIn(custodyWallet, CUSTODY_FID));
+    expect(r).toMatchObject({ status: 200, body: { fid: CUSTODY_FID, method: 'custody' } });
+    expect(await whoAmI(r.body.sessionToken)).toMatchObject({ authenticated: true, accountId: r.body.accountId, fid: CUSTODY_FID, via: 'miniapp' });
+    // The same account the wallet path reaches.
+    expect((await trade(await tokenFor(custodyWallet, CUSTODY_FID))).body.accountId).toBe(r.body.accountId);
+    expect(asked.length).toBeGreaterThan(0);
+    expect(asked.every(u => u.startsWith(NODE))).toBe(true);
+
+    // An auth address the custody registered, and an account made on Hypersnap (a host that signs for those).
+    expect(await siwf(await hostSignIn(authWallet, AUTH_FID))).toMatchObject({ status: 200, body: { fid: AUTH_FID, method: 'authAddress' } });
+    expect(await siwf(await hostSignIn(nativeWallet, NATIVE_FID))).toMatchObject({ status: 200, body: { fid: NATIVE_FID, method: 'custody' } });
+  });
+
+  it('refuses a host sign-in that is not this account\'s, not for this site, replayed, or names no single account', async () => {
+    expect(await siwf(await hostSignIn(stranger, CUSTODY_FID))).toMatchObject({ status: 403, body: { error: 'not_account_address' } });
+    expect((await siwf(await hostSignIn(nativeWallet, CUSTODY_FID))).status).toBe(403);
+
+    // Signed by one key, claiming another's address.
+    const claimed = await hostSignIn(custodyWallet, CUSTODY_FID);
+    expect(await siwf({ message: claimed.message, signature: await stranger.signMessage({ message: claimed.message }) })).toMatchObject({ status: 401, body: { error: 'bad_signature' } });
+
+    expect(await siwf(await hostSignIn(custodyWallet, CUSTODY_FID, { domain: 'evil.example' }))).toMatchObject({ status: 401, body: { error: 'invalid_message' } });
+    expect(await siwf(await hostSignIn(custodyWallet, CUSTODY_FID, { nonce: 'neverissued1234' }))).toMatchObject({ status: 401, body: { error: 'nonce_expired' } });
+
+    const once = await hostSignIn(custodyWallet, CUSTODY_FID);
+    expect((await siwf(once)).status).toBe(200);
+    expect(await siwf(once)).toMatchObject({ status: 401, body: { error: 'nonce_expired' } });
+
+    expect(await siwf(await hostSignIn(custodyWallet, CUSTODY_FID, { resources: [] }))).toMatchObject({ status: 400, body: { error: 'invalid_message' } });
+    expect((await siwf(await hostSignIn(custodyWallet, CUSTODY_FID, { resources: [`farcaster://fid/${CUSTODY_FID}`, `farcaster://fid/${NATIVE_FID}`] }))).status).toBe(400);
+    expect((await siwf(await hostSignIn(custodyWallet, CUSTODY_FID, { resources: ['farcaster://fid/abc'] }))).status).toBe(400);
+    expect((await siwf({})).status).toBe(400);
   });
 
   it('never gives a session to a wallet the account does not vouch for', async () => {
@@ -238,7 +290,13 @@ describe('Mini app sign-in with a protocol token', () => {
     expect(await trade(token)).toMatchObject({ status: 401, body: { error: 'token_used' } });
   });
 
-  it('trades only protocol tokens', async () => {
+  it('trades only protocol tokens, and a Quick Auth JWT is nobody', async () => {
+    const jwt = 'eyJhbGciOiJSUzI1NiIsImtpZCI6IngifQ.eyJzdWIiOjQyNDMwMSwiaXNzIjoiaHR0cHM6Ly9hdXRoLmZhcmNhc3Rlci54eXoiLCJhdWQiOiJxYmFzZS50ZWNoIiwiZXhwIjo0MTAyNDQ0ODAwfQ.c2ln';
+    asked.length = 0;
+    expect((await whoAmI(jwt)).authenticated).toBe(false);
+    // Refused outright: Farcaster's key server is never asked (any fetch but the node throws here).
+    expect(asked).toEqual([]);
+
     expect(await trade('eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOjF9.c2ln')).toMatchObject({ status: 400, body: { error: 'invalid_token' } });
     expect((await trade(undefined)).status).toBe(400);
     expect((await trade(`hqa1.${'A'.repeat(9000)}`)).status).toBe(400);

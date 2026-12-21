@@ -1,31 +1,30 @@
-// Mini app sign-in. A mini app proves who its user is with one of two tokens:
+// Mini app sign-in, checked against our own Hypersnap node. Nothing here
+// asks Farcaster's servers: no Quick Auth (auth.farcaster.xyz), no relay, no
+// Optimism RPC.
 //
-//   - a protocol token (`hqa1.…`): a Sign-In with Ethereum message naming the
-//     FID, signed by a wallet in the host client. It is checked here and
-//     against our own Hypersnap node: is the signing address the account's
-//     custody address, an auth address, or a verified address a trusted app
-//     added? No third party is asked. This is the fork's own scheme
-//     (`@farcasterorg/quick-auth`, farcasterorg/miniapps) and it covers native
-//     accounts.
-//   - a classic Quick Auth JWT, issued by Farcaster's server
-//     (auth.farcaster.xyz) and checked against that server's keys. Kept so a
-//     host client that cannot sign a protocol token is not locked out.
+// A mini app proves who its user is in one of two ways, and trades either for
+// a qbase session (routes/hypersnap.ts):
 //
-// The app trades a protocol token for a qbase session at
-// POST /api/auth/miniapp/session (routes/hypersnap.ts), so the node is asked
-// once per sign-in, not once per request.
+//   - Sign In with Farcaster from the host (`sdk.actions.signIn`): a SIWE
+//     message naming the FID, signed by the account's own key. The usual
+//     verifier checks the key against Optimism; `linkOf` asks our node
+//     instead (custody address or auth address). This is what a Hypersnap
+//     client such as Terminus asks mini apps to use: the person confirms with
+//     Face ID and no wallet opens.
+//   - a protocol token (`hqa1.…`, the fork's `sdk.protocolAuth`,
+//     `@farcasterorg/quick-auth`): a SIWE message naming the FID, signed by a
+//     wallet that is the account's custody or auth address. The way in for
+//     native accounts where the host will not sign a Sign In with Farcaster
+//     message for them.
 //
 // Web sign-in does not come through here (Sign in with Hypersnap, passkey,
-// Ethereum, World ID each have their own routes); Sign in with Farcaster, with
-// its relay and Optimism RPC, was removed 2026-12-21.
+// Ethereum, World ID each have their own routes).
 import {
   createClient,
   createHub,
   resolveLink,
   HubError,
   InvalidTokenError,
-  ALL_LINK_METHODS,
-  DEFAULT_TRUSTED_APP_FIDS,
   type Client,
   type Hub,
   type Link,
@@ -38,18 +37,27 @@ type Env = any;
 
 const DEFAULT_NODE = 'https://hs1.qbase.tech';
 
-/** Which addresses may sign in for an account. The verifier's defaults, named so both paths share them. */
-const LINK_POLICY = { trustedAppFids: DEFAULT_TRUSTED_APP_FIDS, methods: ALL_LINK_METHODS };
+/**
+ * Which addresses may sign in for an account: its custody address, or an
+ * auth address the custody registered. Not a verified address. Any app
+ * holding one of the account's signers can attach a wallet of its own as
+ * "verified", so that link is only as good as the app that made it, and the
+ * verifier's default is to trust the Farcaster app's signers (fid 9152),
+ * which every account that ever used that app still carries. qbase trusts no
+ * app with that.
+ */
+const LINK_POLICY: { trustedAppFids: readonly number[]; methods: readonly LinkMethod[] } = {
+  trustedAppFids: [],
+  methods: ['custody', 'authAddress'],
+};
 
 export interface MiniAppTokenResult {
   valid: boolean;
   fid?: number;
-  /** Which kind of token it was. */
-  kind?: 'protocol' | 'quickAuth';
-  /** Protocol tokens: how the signing address belongs to the account. */
+  /** How the signing address belongs to the account. */
   method?: LinkMethod;
   error?: string;
-  /** The node (or, for a JWT, Farcaster's key server) could not be asked: neither accepted nor refused. */
+  /** The node could not be asked: neither accepted nor refused. */
   unavailable?: boolean;
 }
 
@@ -80,7 +88,8 @@ function nodeClients(env: Env): NodeClients {
       return failover(input instanceof Request ? input : String(input), rest);
     }) as typeof fetch;
     const options = { hubUrl, fetch: fetchImpl };
-    hit = { client: createClient({ ...options, ...LINK_POLICY }), hub: createHub(options) };
+    // Quick Auth JWTs are refused: accepting one means trusting Farcaster's key server.
+    hit = { client: createClient({ ...options, ...LINK_POLICY, acceptQuickAuthJwt: false }), hub: createHub(options) };
     clients.set(key, hit);
   }
   return hit;
@@ -132,9 +141,9 @@ export class AuthService {
   }
 
   /**
-   * Verify a mini app bearer: a protocol token or a Quick Auth JWT.
-   * `unavailable` means the check could not be made; callers that can answer
-   * 503 should, rather than tell a signed-in person they are not.
+   * Verify a protocol token. `unavailable` means the check could not be made;
+   * callers that can answer 503 should, rather than tell a signed-in person
+   * they are not.
    */
   async verifyMiniAppToken(token: string): Promise<MiniAppTokenResult> {
     const { client } = nodeClients(this.env);
@@ -142,9 +151,9 @@ export class AuthService {
     for (const domain of this.domains()) {
       try {
         const payload = await client.verifyToken({ token, domain });
-        return payload.method === 'quickAuthServer'
-          ? { valid: true, fid: payload.sub, kind: 'quickAuth' }
-          : { valid: true, fid: payload.sub, kind: 'protocol', method: payload.method };
+        // Cannot happen with JWTs refused; said so the type narrows.
+        if (payload.method === 'quickAuthServer') return { valid: false, error: 'Invalid token' };
+        return { valid: true, fid: payload.sub, method: payload.method };
       } catch (e) {
         failure = e;
         // Only a refusal is worth a second domain; an outage is not.
@@ -166,7 +175,8 @@ export class AuthService {
 
   /**
    * Whether `address` may sign in as `fid`, by the same rule a protocol token
-   * is held to. Lets the app find out before it asks the wallet to sign.
+   * is held to: the host's Sign In with Farcaster message is checked with
+   * it, and the app asks before it has a wallet sign.
    * Throws HubError when the node cannot be asked.
    */
   async linkOf(fid: number, address: `0x${string}`): Promise<Link> {

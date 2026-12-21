@@ -8,6 +8,7 @@ import { AuthProvider } from './context/AuthContext';
 import { SettingsProvider } from './context/SettingsContext';
 
 import { PasskeySignInModal } from './components/PasskeySignInModal';
+import { CastComposer } from './components/CastComposer';
 import { HandlePrompt } from './components/HandlePrompt';
 
 // Lazy load all pages for better code splitting
@@ -69,6 +70,8 @@ function App() {
   return (
       <AuthProvider>
           <SettingsProvider>
+            {/* Before the sign-in modal, so that one opens on top of a draft. */}
+            <CastComposer />
             <PasskeySignInModal />
             <Router>
               <Suspense fallback={<LoadingAnimation />}>

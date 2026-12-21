@@ -50,8 +50,9 @@ export function WalletConnectModal({
 
   // Get friendly connector names
   const getConnectorName = (connector: typeof connectors[number]) => {
-    if (connector.id === 'farcasterMiniApp') {
-      return 'Warpcast Wallet';
+    // The mini app connector's id is 'farcaster'; its type is what names it.
+    if (connector.type === 'farcasterMiniApp') {
+      return isMiniApp ? 'Wallet in this app' : connector.name;
     }
     if (connector.id === 'injected') {
       return 'Browser Wallet';
@@ -59,15 +60,8 @@ export function WalletConnectModal({
     return connector.name;
   };
 
-  // Filter connectors based on environment
-  const availableConnectors = connectors.filter(c => {
-    // In MiniApp, prioritize the Farcaster connector
-    if (isMiniApp && c.id === 'farcasterMiniApp') return true;
-    // In browser, show injected wallets
-    if (!isMiniApp && c.id === 'injected') return true;
-    // Show all for flexibility
-    return true;
-  });
+  // The host client's wallet exists only inside a mini app; a browser gets its own wallets.
+  const availableConnectors = connectors.filter(c => (c.type === 'farcasterMiniApp') === isMiniApp);
 
   return (
     <div className="wallet-modal-overlay" onClick={onClose}>

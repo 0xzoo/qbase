@@ -10,7 +10,7 @@
 
 import React, { useEffect, useState, useCallback } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { sdk } from '@farcaster/miniapp-sdk';
+import { sdk } from '@farcasterorg/miniapp-sdk';
 import { Loader2, AlertCircle, Lock } from 'lucide-react';
 import { GetQQModal } from '../components/GetQQModal';
 import Header from '../components/Header';
@@ -120,7 +120,7 @@ const ValuesResult: React.FC = () => {
     }
     try {
       setPhase('loading');
-      // apiClient: Quick Auth in the miniapp, the web session token in a browser
+      // apiClient: the mini app session in the miniapp, the web session token in a browser
       const res = await apiClient.get(`/api/values/session?sid=${encodeURIComponent(sid)}`);
       if (!res.ok) {
         const data = (await res.json().catch(() => ({}))) as { error?: string };

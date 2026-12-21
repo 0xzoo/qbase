@@ -1,9 +1,9 @@
-import { sdk } from '@farcaster/miniapp-sdk';
+import { sdk } from '@farcasterorg/miniapp-sdk';
 import { miniAppFetch } from './miniAppAuth';
 
 /**
  * API Client for making authenticated requests
- * Mini app: the mini app bearer (miniAppAuth.ts). Web: the session token.
+ * Mini app: the mini app session (miniAppAuth.ts). Web: the session token.
  */
 export class ApiClient {
   private baseUrl: string;
@@ -31,7 +31,7 @@ export class ApiClient {
 
   /**
    * Make an authenticated request
-   * - MiniApp: the mini app bearer (a qbase session, or a Quick Auth JWT)
+   * - MiniApp: the mini app session, from the host client's sign-in
    * - Web: Uses session token
    * - Automatically handles 401 responses by triggering logout
    */
@@ -41,7 +41,7 @@ export class ApiClient {
     let response: Response;
 
     if (isMiniApp) {
-      // Adds the mini app bearer, signing in first if need be
+      // Adds the mini app session; signed out, the request goes without one
       response = await miniAppFetch(`${this.baseUrl}${endpoint}`, options);
     } else {
       // Web context: Add session token if available

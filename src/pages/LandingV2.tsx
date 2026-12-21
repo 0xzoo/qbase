@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import { channelUrl } from '../lib/castLinks';
 import { useNavigate } from 'react-router-dom';
 import * as THREE from 'three';
 import gsap from 'gsap';
@@ -221,7 +222,7 @@ const LandingV2: React.FC = () => {
         </div>
         <div className="lv2-nav-right">
           <button className="lv2-nav-link about-link" onClick={() => navigate('/about')}>about</button>
-          <a className="lv2-nav-link" href="https://farcaster.xyz/~/channel/qbase" target="_blank" rel="noreferrer">farcaster</a>
+          <a className="lv2-nav-link" href={channelUrl('qbase')} target="_blank" rel="noreferrer">farcaster</a>
           <button className="lv2-enter" onClick={() => navigate('/questions')}>enter <ArrowRight size={14} /></button>
         </div>
       </nav>
@@ -355,7 +356,7 @@ const LandingV2: React.FC = () => {
         <div className="lv2-brand"><img src="/qbase.svg" alt="" /><span>qbase</span></div>
         <div className="lv2-footer-links">
           <a href="/about">about</a>
-          <a href="https://farcaster.xyz/~/channel/qbase" target="_blank" rel="noreferrer">farcaster</a>
+          <a href={channelUrl('qbase')} target="_blank" rel="noreferrer">farcaster</a>
           <a href="https://github.com/0xzoo/qbase" target="_blank" rel="noreferrer">github</a>
         </div>
         <div className="lv2-footer-copy">the question is the atom of understanding.</div>

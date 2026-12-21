@@ -1,4 +1,5 @@
 import { QueryType } from '../../src/lib/types';
+import { castUrl } from '../../src/lib/castLinks';
 import type { QuerySubmission } from '../../src/lib/types';
 import { sanitizeHygiene } from '../services/hygiene/questionReview';
 import { DEFAULT_CLASSIFIER_MODEL } from '../services/taxonomy/openRouterClassifier';
@@ -132,7 +133,7 @@ async function postQueryToFarcaster(
           entity_type: 'query',
           entity_id: queryId,
           cast_hash: result.hash,
-          cast_url: `https://farcaster.xyz/4n0n/${result.hash}`,
+          cast_url: castUrl(result.hash),
           caster_fid: anon_fid,
         });
 
@@ -174,7 +175,7 @@ async function postQueryToFarcaster(
             entity_type: 'query',
             entity_id: queryId,
             cast_hash: result.hash,
-            cast_url: `https://farcaster.xyz/${realCoinerFid}/${result.hash}`,
+            cast_url: castUrl(result.hash),
             caster_fid: realCoinerFid,
           });
 
@@ -213,7 +214,7 @@ async function postQueryToFarcaster(
               entity_type: 'query',
               entity_id: queryId,
               cast_hash: fallbackResult.hash,
-              cast_url: `https://farcaster.xyz/4n0n/${fallbackResult.hash}`,
+              cast_url: castUrl(fallbackResult.hash),
               caster_fid: Number(env.ANON_FID) || 514282,
             });
 

@@ -22,11 +22,12 @@
  * Likert questions store the 5-point scale shape in `scale_config` (min=1,
  * max=5, customLabels). The platform's scaleQuestionToSnap (SnapService.ts)
  * renders these as a slider with endpoint labels, exactly like the example
- * casts at farcaster.xyz/zoo/0xee12f818.
+ * casts (zoo's 0xee12f818).
  *
  * Auth: X-Admin-Secret header must match env.QBASE_ADMIN_SECRET.
  */
 import { LIKERT_LABELS, valuesQuestions } from '../services/values/questions';
+import { castUrl } from '../../src/lib/castLinks';
 import { VectorService } from '../services/VectorService';
 import { generateCompactToken } from '../services/SnapService';
 import { anon_id, anon_fid } from '../../src/lib/consts';
@@ -215,7 +216,7 @@ export async function handleAdminRegisterValuesQueries(
           entity_type: 'query',
           entity_id: q.id,
           cast_hash: cast.hash,
-          cast_url: `https://farcaster.xyz/4n0n/${cast.hash}`,
+          cast_url: castUrl(cast.hash),
           caster_fid: anon_fid,
         });
 

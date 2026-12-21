@@ -2,13 +2,13 @@
  * Wagmi Configuration
  * 
  * Configures wallet connections for both:
- * - Farcaster MiniApp (Warpcast wallet)
+ * - Mini app (the wallet the host client offers: Terminus, Quilcast, ...)
  * - Browser wallets (MetaMask, Rainbow, etc.)
  */
 
 import { createConfig, http } from 'wagmi';
 import { base, mainnet } from 'wagmi/chains';
-import { farcasterMiniApp } from '@farcaster/miniapp-wagmi-connector';
+import { farcasterMiniApp } from '@farcasterorg/miniapp-wagmi-connector';
 import { injected } from 'wagmi/connectors';
 
 export const wagmiConfig = createConfig({
@@ -18,7 +18,7 @@ export const wagmiConfig = createConfig({
     [mainnet.id]: http(),
   },
   connectors: [
-    // Farcaster MiniApp connector (for Warpcast)
+    // Mini app connector: the host client's wallet
     farcasterMiniApp(),
     // Browser extension wallets (MetaMask, Rainbow, etc.)
     injected(),

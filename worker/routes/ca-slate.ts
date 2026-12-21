@@ -306,8 +306,8 @@ async function authenticateFid(
   if (!authHeader?.startsWith('Bearer ')) {
     return jsonResponse({ error: 'Missing Authorization header' }, 401);
   }
-  // Whatever the mini app holds: its qbase session, a protocol token or a
-  // Quick Auth JWT. All of them resolve to the account's fid.
+  // Whatever the mini app holds: its qbase session or a protocol token.
+  // Both resolve to the account's fid.
   const auth = await requireFlexibleAuth(request, env);
   if (!auth.authenticated || !auth.fid) {
     return jsonResponse({ error: 'Invalid token' }, 401);

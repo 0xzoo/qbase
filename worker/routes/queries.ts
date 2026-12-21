@@ -12,6 +12,7 @@
 
 // @ts-nocheck
 import { handleListAnswers, handleListUserAnswersForQuery, handleListMyAnswersForQuery } from '../handlers/answers';
+import { castUrl } from '../../src/lib/castLinks';
 import { handleGetQuery, handleListQueries, handleCreateQuery, handleListForks } from '../handlers/queries';
 import { requireFlexibleAuth } from '../middleware/auth';
 import { ensureUserExists } from '../middleware/userAutoCreate';
@@ -337,7 +338,7 @@ export async function handleQueriesRoutes(request: Request, env: Env, ctx?: Cont
           entity_type: 'query',
           entity_id: questionId,
           cast_hash: castHash,
-          cast_url: `https://farcaster.xyz/${auth.fid}/${castHash}`,
+          cast_url: castUrl(castHash),
           caster_fid: auth.fid,
         });
 

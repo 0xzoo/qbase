@@ -87,15 +87,20 @@ export async function verifySiwe(
   requestUrl: string,
   message: string,
   signature: Hex,
-  /** `ens: false` skips the name lookup (Sign in with Hypersnap proves an address, not a name). */
-  opts: { ens?: boolean } = {},
+  /**
+   * `ens: false` skips the name lookup (Sign in with Hypersnap proves an address, not a name).
+   * `anyChain` accepts whatever chain id the message names: a mini app host
+   * writes Sign In with Farcaster messages for Optimism (10), and the chain
+   * means nothing to a key's signature.
+   */
+  opts: { ens?: boolean; anyChain?: boolean } = {},
 ): Promise<{ address: `0x${string}`; ensName: string | null }> {
   if (typeof message !== 'string' || typeof signature !== 'string' || !/^0x[0-9a-fA-F]+$/.test(signature)) throw new SiweError('invalid_request');
   const parsed = parseSiweMessage(message);
   if (!parsed.address || !parsed.nonce || !parsed.domain) throw new SiweError('invalid_message');
   const domain = expectedDomain(env, requestUrl);
   if (!validateSiweMessage({ message: parsed, domain, nonce: parsed.nonce, time: new Date() })) throw new SiweError('invalid_message');
-  if (parsed.chainId !== undefined && parsed.chainId !== 1) throw new SiweError('wrong_chain');
+  if (!opts.anyChain && parsed.chainId !== undefined && parsed.chainId !== 1) throw new SiweError('wrong_chain');
 
   const key = nonceKey(parsed.nonce);
   if (!(await env.KV_USER_PROFILES.get(key))) throw new SiweError('nonce_expired');

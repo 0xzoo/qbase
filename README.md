@@ -41,7 +41,7 @@ We start with proven human engagement mechanics—viral questions, social quizze
 - **Multi-Audience Answers**: Public, Private, Anonymous, and Allowlist-based sharing with granular privacy controls
 - **Polls**: Multiple-choice questions with optional `closes_at` deadline and onchain-holder gating (NFT or ERC-20 minimum-balance snapshots resolved to Farcaster FIDs at creation)
 - **Quiz System**: Multi-dimensional assessments with AI-powered generation (Novice Mode) or granular control (Pro Mode)
-- **Farcaster Integration**: Native MiniApp support with Quick Auth, social graph integration, and AMA functionality
+- **Hypersnap Integration**: runs as a mini app in Hypersnap clients (Terminus, Quilcast), social graph integration, and AMA functionality
 - **Sealed Private Storage**: Private and Allowlist answers are sealed by the worker (`SecretBox`, per-object data key, rotatable KEK) before they reach Quilibrium QStorage; D1 holds only a placeholder
 - **Aggregate Result Pages**: Every question has a shareable `/question/:id/results` page; casting it embeds a live distribution chart in the Farcaster feed
 - **Vector Search**: Semantic similarity matching for duplicate detection and knowledge graph building
@@ -235,7 +235,7 @@ implied:
 
 Three auth modes, all with single-source-of-truth identity in `src/context/AuthContext.tsx`:
 
-- **Farcaster MiniApp**: the host wallet signs a SIWE message naming the account, checked against qbase's own Hypersnap node and traded for a session; Quick Auth JWTs are the fallback
+- **Farcaster MiniApp**: the host client signs the person in (its own sign-in, or its wallet on request), checked against qbase's own Hypersnap node and traded for a session; no Quick Auth
 - **Sign in with Hypersnap** (web): a SIWE message signed by the account's custody address at `/hypersnap` (browser wallet, or the recovery phrase signed in the tab and never sent), checked against qbase's own node. No Farcaster relay and no Optimism RPC; Sign in with Farcaster was removed
 - **Quilibrium Passkey**: native WebAuthn + Ed448 keypair; login challenge-response is verified server-side against the registered public key. The local Ed448 private key is wrapped via the WebAuthn PRF extension on browsers that support it (Chrome/Edge ≥ 132, Safari ≥ 18)
 
@@ -244,7 +244,7 @@ Three auth modes, all with single-source-of-truth identity in `src/context/AuthC
 - **Frontend**: React 19, TypeScript, Vite + SWC, Tailwind, React Router v7, react-query, framer-motion
 - **Backend**: Cloudflare Workers, D1 (SQLite), KV, R2, Vectorize, Durable Objects, Workers AI (`@cf/baai/bge-base-en-v1.5`)
 - **Encryption**: AES-256-GCM envelope encryption (`SecretBox`) for the Secret/Allowlist tiers, KEK held in a Worker secret; Ed448 (`@noble/curves`) for passkey identity
-- **Authentication**: wallet signature checked against the Hypersnap node (mini app; Quick Auth fallback), Sign in with Hypersnap, Sign-In with Ethereum, World ID, native WebAuthn for passkey
+- **Authentication**: the host client's sign-in checked against the Hypersnap node (mini app), Sign in with Hypersnap, Sign-In with Ethereum, World ID, native WebAuthn for passkey
 - **Farcaster integration**: a Hypersnap node (`HYPERSNAP_ENDPOINT` / `HUB_ENDPOINT`) for reads, writes and signer attestation; no third-party API
 
 ## 📚 Documentation

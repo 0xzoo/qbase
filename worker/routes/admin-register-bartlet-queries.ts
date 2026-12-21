@@ -27,6 +27,7 @@
  */
 
 import { bartletQuestions } from '../services/bartlet/questions';
+import { castUrl } from '../../src/lib/castLinks';
 import { VectorService } from '../services/VectorService';
 import { generateCompactToken } from '../services/SnapService';
 import { anon_id, anon_fid } from '../../src/lib/consts';
@@ -179,7 +180,7 @@ export async function handleAdminRegisterBartletQueries(
           entity_type: 'query',
           entity_id: q.id,
           cast_hash: cast.hash,
-          cast_url: `https://farcaster.xyz/4n0n/${cast.hash}`,
+          cast_url: castUrl(cast.hash),
           caster_fid: anon_fid,
         });
 

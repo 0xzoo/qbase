@@ -1,89 +1,118 @@
 /**
- * The app side of mini app sign-in (src/lib/miniAppAuth.ts): which of the
- * three ways in is taken, and that the wallet is asked only when it should be.
+ * The app side of mini app sign-in (src/lib/miniAppAuth.ts): which way in is
+ * taken, that the wallet is never touched unless the person asked to sign in,
+ * and that no request waits on a sign-in the person has yet to answer.
  *
- * The mini app SDK is a fake host (context, wallet, Quick Auth). The worker's
- * two routes are a scripted fetch, except that the session route checks the
- * token the app sends with the real verifier, so a signature the app gets out
- * of `personal_sign` is proven to be one the worker would accept.
+ * The mini app SDK is a fake host (context, its own sign-in, a wallet). The
+ * worker's routes are a scripted fetch, except that both session routes check
+ * what the app sends for real: a host sign-in by recovering its signer, a
+ * wallet token with the verifier package. There is no Quick Auth to fake.
  */
 
 import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest';
+import { recoverMessageAddress } from 'viem';
 import { privateKeyToAccount, generatePrivateKey } from 'viem/accounts';
+import { createSiweMessage, parseSiweMessage } from 'viem/siwe';
 import { createClient } from '@farcasterorg/quick-auth';
 
 const FID = 424_401;
+const NATIVE_FID = 4_294_968_222;
 const wallet = privateKeyToAccount(generatePrivateKey());
-const QUICK_AUTH_JWT = 'quick-auth-jwt';
+
+class RejectedByUser extends Error {
+  override readonly name = 'SignIn.RejectedByUser';
+}
 
 const host = vi.hoisted(() => ({
   inMiniApp: true,
   fid: 0 as number | undefined,
+  /** How the host answers `signIn`: signs, the person declines, the action is missing, or it never answers. */
+  signIn: 'signs' as 'signs' | 'declines' | 'missing' | 'hangs',
   hasWallet: true,
   accounts: [] as string[],
   rejectSignature: false,
   calls: [] as string[],
-  sign: (async () => '0x') as (hex: `0x${string}`) => Promise<string>,
-  quickAuthFails: false,
+  signMessage: (async () => '0x') as (message: string) => Promise<string>,
+  signRaw: (async () => '0x') as (hex: `0x${string}`) => Promise<string>,
+  address: '0x' as `0x${string}`,
 }));
 
-vi.mock('@farcaster/miniapp-sdk', () => ({
+vi.mock('@farcasterorg/miniapp-sdk', () => ({
   sdk: {
     isInMiniApp: async () => host.inMiniApp,
     get context() {
       return Promise.resolve(host.fid ? { user: { fid: host.fid } } : undefined);
     },
-    wallet: {
-      getEthereumProvider: async () => host.hasWallet ? {
-        request: async ({ method, params }: { method: string; params?: unknown }) => {
-          host.calls.push(method);
-          if (method === 'eth_accounts') return host.accounts;
-          if (method === 'eth_requestAccounts') return host.accounts;
-          if (method === 'eth_chainId') return '0x2105';
-          if (method === 'personal_sign') {
-            if (host.rejectSignature) throw new Error('User rejected the request');
-            return host.sign((params as [`0x${string}`, string])[0]);
-          }
-          throw new Error(`unexpected wallet call ${method}`);
-        },
-      } : undefined,
+    actions: {
+      signIn: async ({ nonce }: { nonce: string }) => {
+        host.calls.push('signIn');
+        if (host.signIn === 'missing') throw new TypeError('signIn is not a function');
+        if (host.signIn === 'declines') throw new RejectedByUser('Sign in rejected by user');
+        if (host.signIn === 'hangs') return new Promise(() => {});
+        // What a host writes: this site as the domain, Optimism as the chain, the FID as a resource.
+        const message = createSiweMessage({
+          domain: 'qbase.tech', uri: 'https://qbase.tech/', address: host.address, chainId: 10, nonce, version: '1',
+          statement: 'Farcaster Auth', resources: [`farcaster://fid/${host.fid}`],
+        });
+        return { message, signature: await host.signMessage(message), authMethod: 'custody' };
+      },
     },
-    quickAuth: {
-      getToken: async () => {
-        host.calls.push('quickAuth');
-        if (host.quickAuthFails) throw new Error('host cannot sign in');
-        return { token: QUICK_AUTH_JWT };
+    wallet: {
+      getEthereumProvider: async () => {
+        host.calls.push('wallet');
+        return host.hasWallet ? {
+          request: async ({ method, params }: { method: string; params?: unknown }) => {
+            host.calls.push(method);
+            if (method === 'eth_accounts') return host.accounts;
+            if (method === 'eth_requestAccounts') return host.accounts;
+            if (method === 'eth_chainId') return '0x2105';
+            if (method === 'personal_sign') {
+              if (host.rejectSignature) throw new Error('User rejected the request');
+              return host.signRaw((params as [`0x${string}`, string])[0]);
+            }
+            throw new Error(`unexpected wallet call ${method}`);
+          },
+        } : undefined;
       },
     },
   },
 }));
 
-import { getMiniAppToken, miniAppFetch, clearMiniAppSession } from '../../src/lib/miniAppAuth';
+import { getMiniAppToken, miniAppFetch, clearMiniAppSession, resetMiniAppAuthForTests, NotSignedInError } from '../../src/lib/miniAppAuth';
 
 /** The worker, as the app sees it. */
 const worker = {
   linked: true,
-  linkStatus: 200,
   sessions: 0,
   requests: [] as string[],
+  nonces: new Set<string>(),
   /** Bearers the API refuses with 401. */
   revoked: new Set<string>(),
   seen: [] as string[],
 };
 
-// The real verifier, with a node that says the wallet is the account's custody address.
+/** The node: the wallet is the custody address of both accounts. */
+const isCustody = (fid: number, address: string) => (fid === FID || fid === NATIVE_FID) && address.toLowerCase() === wallet.address.toLowerCase();
+
 const verifier = createClient({
   hubUrl: 'https://node.test',
+  acceptQuickAuthJwt: false,
+  trustedAppFids: [],
+  methods: ['custody', 'authAddress'],
   fetch: (async (input: RequestInfo | URL) => {
     const url = new URL(String(input));
     if (url.pathname === '/v1/fidAddressType') {
-      return Response.json({ is_custody: url.searchParams.get('address')?.toLowerCase() === wallet.address.toLowerCase() && url.searchParams.get('fid') === String(FID), is_verified: false });
+      return Response.json({ is_custody: isCustody(Number(url.searchParams.get('fid')), url.searchParams.get('address') ?? ''), is_verified: false });
     }
     return Response.json({ messages: [], events: [] });
   }) as typeof fetch,
 });
 
 const storage = new Map<string, string>();
+const session = (fid: number) => {
+  worker.sessions += 1;
+  return Response.json({ sessionToken: `session-${worker.sessions}`, expiresAt: Date.now() + 7 * 24 * 3600_000, fid });
+};
 
 function install() {
   vi.stubGlobal('localStorage', {
@@ -95,16 +124,27 @@ function install() {
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'https://qbase.tech');
     worker.requests.push(`${init?.method ?? 'GET'} ${url.pathname}`);
+    if (url.pathname === '/api/auth/siwe/nonce') {
+      const nonce = `nonce${worker.nonces.size}abcdefgh`;
+      worker.nonces.add(nonce);
+      return Response.json({ nonce });
+    }
+    if (url.pathname === '/api/auth/miniapp/siwf') {
+      const { message, signature } = JSON.parse(String(init?.body)) as { message: string; signature: `0x${string}` };
+      const parsed = parseSiweMessage(message);
+      const fid = Number(parsed.resources?.[0]?.slice('farcaster://fid/'.length));
+      const signer = await recoverMessageAddress({ message, signature }).catch(() => '');
+      const ok = parsed.domain === 'qbase.tech' && !!parsed.nonce && worker.nonces.delete(parsed.nonce)
+        && signer.toLowerCase() === parsed.address?.toLowerCase() && isCustody(fid, signer);
+      return ok ? session(fid) : Response.json({ error: 'not_account_address' }, { status: 403 });
+    }
     if (url.pathname === '/api/auth/miniapp/link') {
-      if (worker.linkStatus !== 200) return Response.json({ error: 'node_unavailable' }, { status: worker.linkStatus });
       return Response.json(worker.linked ? { linked: true, method: 'custody' } : { linked: false, reason: 'unlinked' });
     }
     if (url.pathname === '/api/auth/miniapp/session') {
       const { token } = JSON.parse(String(init?.body)) as { token: string };
       try {
-        const payload = await verifier.verifyToken({ token, domain: 'qbase.tech' });
-        worker.sessions += 1;
-        return Response.json({ sessionToken: `session-${worker.sessions}`, expiresAt: Date.now() + 7 * 24 * 3600_000, fid: payload.sub });
+        return session((await verifier.verifyToken({ token, domain: 'qbase.tech' })).sub);
       } catch {
         return Response.json({ error: 'invalid_token' }, { status: 401 });
       }
@@ -112,35 +152,41 @@ function install() {
     if (url.pathname === '/api/thing') {
       const bearer = new Headers(init?.headers).get('Authorization')?.replace('Bearer ', '') ?? '';
       worker.seen.push(bearer);
-      return worker.revoked.has(bearer) ? new Response('no', { status: 401 }) : Response.json({ ok: true });
+      return worker.revoked.has(bearer) || !bearer ? new Response('no', { status: 401 }) : Response.json({ ok: true });
     }
     throw new Error(`unexpected fetch ${url.pathname}`);
   });
 }
 
-const signatures = () => host.calls.filter(c => c === 'personal_sign').length;
-const quickAuths = () => host.calls.filter(c => c === 'quickAuth').length;
+const count = (what: string) => host.calls.filter(c => c === what).length;
+const walletTouched = () => host.calls.some(c => c !== 'signIn');
+/** A new page load: the module forgets that it already asked. */
+const reopen = () => resetMiniAppAuthForTests();
 
 describe('mini app sign-in, app side', () => {
   beforeEach(() => {
     storage.clear();
+    reopen();
     Object.assign(host, {
-      inMiniApp: true, fid: FID, hasWallet: true, accounts: [wallet.address.toLowerCase()], rejectSignature: false, calls: [], quickAuthFails: false,
-      sign: (hex: `0x${string}`) => wallet.signMessage({ message: { raw: hex } }),
+      inMiniApp: true, fid: FID, signIn: 'signs', hasWallet: true, accounts: [wallet.address.toLowerCase()], rejectSignature: false, calls: [],
+      address: wallet.address,
+      signMessage: (message: string) => wallet.signMessage({ message }),
+      signRaw: (hex: `0x${string}`) => wallet.signMessage({ message: { raw: hex } }),
     });
-    Object.assign(worker, { linked: true, linkStatus: 200, sessions: 0, requests: [], seen: [] });
+    Object.assign(worker, { linked: true, sessions: 0, requests: [], seen: [] });
+    worker.nonces.clear();
     worker.revoked.clear();
     install();
   });
   afterAll(() => { vi.unstubAllGlobals(); });
 
-  it('asks the wallet once, gets a session the worker accepts, and is silent on the next visit', async () => {
+  it('signs in through the host when the app opens: no wallet, and silent on the next visit', async () => {
     expect(await getMiniAppToken()).toBe('session-1');
-    expect(signatures()).toBe(1);
-    expect(quickAuths()).toBe(0);
-    expect(worker.requests).toEqual(['GET /api/auth/miniapp/link', 'POST /api/auth/miniapp/session']);
+    expect(host.calls).toEqual(['signIn']);
+    expect(worker.requests).toEqual(['GET /api/auth/siwe/nonce', 'POST /api/auth/miniapp/siwf']);
 
-    // Next visit: the stored session, no wallet, no network.
+    // Next visit: the stored session, nothing asked of the host or the network.
+    reopen();
     host.calls.length = 0;
     worker.requests.length = 0;
     expect(await getMiniAppToken()).toBe('session-1');
@@ -148,62 +194,112 @@ describe('mini app sign-in, app side', () => {
     expect(worker.requests).toEqual([]);
   });
 
-  it('asks the wallet once however many requests are waiting', async () => {
+  it('asks once however many requests are waiting', async () => {
     const tokens = await Promise.all([getMiniAppToken(), getMiniAppToken(), miniAppFetch('/api/thing').then(() => worker.seen[0])]);
     expect(tokens).toEqual(['session-1', 'session-1', 'session-1']);
-    expect(signatures()).toBe(1);
+    expect(count('signIn')).toBe(1);
   });
 
-  it('does not ask a wallet the account does not vouch for: Quick Auth instead', async () => {
-    worker.linked = false;
-    expect(await getMiniAppToken()).toBe(QUICK_AUTH_JWT);
-    expect(signatures()).toBe(0);
-    expect(worker.requests).toEqual(['GET /api/auth/miniapp/link']);
+  it('never touches the wallet when the app opens, whatever the host does', async () => {
+    for (const answer of ['missing', 'declines'] as const) {
+      reopen();
+      storage.clear();
+      host.signIn = answer;
+      await expect(getMiniAppToken()).rejects.toBeInstanceOf(NotSignedInError);
+    }
+    expect(walletTouched()).toBe(false);
+
+    // And asks the host once per page, not once per request.
+    host.signIn = 'missing';
+    reopen();
+    storage.clear();
+    host.calls.length = 0;
+    await expect(getMiniAppToken()).rejects.toBeInstanceOf(NotSignedInError);
+    await expect(getMiniAppToken()).rejects.toBeInstanceOf(NotSignedInError);
+    expect((await miniAppFetch('/api/thing')).status).toBe(401);
+    expect(host.calls).toEqual(['signIn']);
+    expect(worker.seen).toEqual(['']);
   });
 
-  it('falls back to Quick Auth when the person declines, and does not ask again until they ask to sign in', async () => {
-    host.rejectSignature = true;
-    expect(await getMiniAppToken()).toBe(QUICK_AUTH_JWT);
-    expect(signatures()).toBe(1);
+  it('does not ask again for a day after a decline, until the person taps sign in', async () => {
+    host.signIn = 'declines';
+    await expect(getMiniAppToken()).rejects.toThrow('declined');
 
-    // Next visit, wallet willing now: still not asked.
-    host.rejectSignature = false;
-    expect(await getMiniAppToken()).toBe(QUICK_AUTH_JWT);
-    expect(signatures()).toBe(1);
+    // Next visit, willing now: still not asked.
+    reopen();
+    host.signIn = 'signs';
+    await expect(getMiniAppToken()).rejects.toBeInstanceOf(NotSignedInError);
+    expect(count('signIn')).toBe(1);
 
-    // They tap sign in: asked, and this time it lands.
+    // They tap sign in: asked, and it lands without the wallet.
     expect(await getMiniAppToken({ interactive: true })).toBe('session-1');
-    expect(signatures()).toBe(2);
+    expect(count('signIn')).toBe(2);
+    expect(walletTouched()).toBe(false);
   });
 
-  it('uses Quick Auth when the host has no wallet, and when the node cannot be asked (without giving up on the wallet)', async () => {
-    host.hasWallet = false;
-    expect(await getMiniAppToken()).toBe(QUICK_AUTH_JWT);
+  it('a decline at the tap is final: the wallet is not sprung on the person', async () => {
+    host.signIn = 'declines';
+    await expect(getMiniAppToken({ interactive: true })).rejects.toThrow('declined');
+    expect(walletTouched()).toBe(false);
+  });
+
+  it('falls back to the wallet only on a tap, in a host that cannot sign in itself', async () => {
+    host.signIn = 'missing';
+    await expect(getMiniAppToken()).rejects.toBeInstanceOf(NotSignedInError);
+    expect(walletTouched()).toBe(false);
+
+    expect(await getMiniAppToken({ interactive: true })).toBe('session-1');
+    expect(count('personal_sign')).toBe(1);
+    expect(worker.requests.slice(-2)).toEqual(['GET /api/auth/miniapp/link', 'POST /api/auth/miniapp/session']);
+  });
+
+  it('does not ask a wallet the account does not own to sign', async () => {
+    host.signIn = 'missing';
+    worker.linked = false;
+    await expect(getMiniAppToken({ interactive: true })).rejects.toThrow('could not sign you in');
+    expect(count('personal_sign')).toBe(0);
+
+    // A wallet that signs as someone else gets no session either.
+    worker.linked = true;
+    const other = privateKeyToAccount(generatePrivateKey());
+    host.signRaw = (hex) => other.signMessage({ message: { raw: hex } });
+    await expect(getMiniAppToken({ interactive: true })).rejects.toBeInstanceOf(NotSignedInError);
+    expect(worker.sessions).toBe(0);
+  });
+
+  it('refuses a host sign-in made with a key that is not the account\'s', async () => {
+    const other = privateKeyToAccount(generatePrivateKey());
+    host.address = other.address;
+    host.signMessage = (message) => other.signMessage({ message });
+    await expect(getMiniAppToken()).rejects.toBeInstanceOf(NotSignedInError);
+    expect(worker.sessions).toBe(0);
+  });
+
+  it('an account made on Hypersnap is asked nothing on open; on a tap the host signs if it can', async () => {
+    host.fid = NATIVE_FID;
+    await expect(getMiniAppToken()).rejects.toBeInstanceOf(NotSignedInError);
+    expect(host.calls).toEqual([]);
     expect(worker.requests).toEqual([]);
 
-    host.hasWallet = true;
-    worker.linkStatus = 503;
-    expect(await getMiniAppToken()).toBe(QUICK_AUTH_JWT);
-    expect(signatures()).toBe(0);
-
-    // The node is back: the wallet path is tried again, nothing was remembered against it.
-    worker.linkStatus = 200;
-    expect(await getMiniAppToken()).toBe('session-1');
+    // A host that signs for such accounts (Quilcast): no wallet.
+    expect(await getMiniAppToken({ interactive: true })).toBe('session-1');
+    expect(host.calls).toEqual(['signIn']);
   });
 
-  it('does not ask twice for a signature the worker refused', async () => {
-    // A wallet that signs as someone else: the link check passes (it is asked about the listed address), the token does not.
-    const other = privateKeyToAccount(generatePrivateKey());
-    host.sign = (hex) => other.signMessage({ message: { raw: hex } });
-    expect(await getMiniAppToken()).toBe(QUICK_AUTH_JWT);
-    expect(await getMiniAppToken()).toBe(QUICK_AUTH_JWT);
-    expect(signatures()).toBe(1);
+  it('an account made on Hypersnap goes on to the wallet when the host will not sign for it', async () => {
+    host.fid = NATIVE_FID;
+    // Terminus tells the person it cannot, and the action comes back refused.
+    host.signIn = 'declines';
+    expect(await getMiniAppToken({ interactive: true })).toBe('session-1');
+    expect(count('signIn')).toBe(1);
+    expect(count('personal_sign')).toBe(1);
   });
 
   it('ignores a stored session that has expired or belongs to another account', async () => {
     storage.set('qbase_miniapp_session', JSON.stringify({ fid: FID, token: 'stale', expiresAt: Date.now() + 10_000 }));
     expect(await getMiniAppToken()).toBe('session-1');
 
+    reopen();
     storage.set('qbase_miniapp_session', JSON.stringify({ fid: FID + 1, token: 'someone-else', expiresAt: Date.now() + 3600_000 }));
     expect(await getMiniAppToken()).toBe('session-2');
   });
@@ -223,21 +319,29 @@ describe('mini app sign-in, app side', () => {
     expect(worker.seen).toEqual(['session-2', 'session-3']);
   });
 
-  it('forgets the session on sign-out', async () => {
+  it('stays signed out after sign-out until the person taps sign in', async () => {
     expect(await getMiniAppToken()).toBe('session-1');
     clearMiniAppSession();
-    expect(await getMiniAppToken()).toBe('session-2');
-    expect(signatures()).toBe(2);
+    await expect(getMiniAppToken()).rejects.toBeInstanceOf(NotSignedInError);
+    expect(count('signIn')).toBe(1);
+    expect(await getMiniAppToken({ interactive: true })).toBe('session-2');
   });
 
-  it('fails outright when nothing can vouch for the person', async () => {
-    host.hasWallet = false;
-    host.quickAuthFails = true;
-    await expect(getMiniAppToken()).rejects.toThrow('host cannot sign in');
+  it('sends a request signed-out rather than hold it behind a sign-in nobody has answered', async () => {
+    host.signIn = 'hangs';
+    const started = Date.now();
+    const res = await miniAppFetch('/api/thing');
+    expect(res.status).toBe(401);
+    expect(worker.seen).toEqual(['']);
+    expect(Date.now() - started).toBeLessThan(5_000);
+  });
+
+  it('is signed out when there is no host or the host names no one', async () => {
     host.inMiniApp = false;
     await expect(getMiniAppToken()).rejects.toThrow('Not in a mini app');
     host.inMiniApp = true;
     host.fid = undefined;
     await expect(getMiniAppToken()).rejects.toThrow('did not say who');
+    expect(host.calls).toEqual([]);
   });
 });
