@@ -38,8 +38,6 @@ export default defineConfig({
           'vendor-wagmi': ['wagmi'],
           'vendor-flaunch': ['@flaunch/sdk'],
           'vendor-farcaster': [
-            '@farcaster/auth-client',
-            '@farcaster/auth-kit',
             '@farcaster/frame-sdk',
             '@farcaster/miniapp-sdk',
             '@farcaster/miniapp-wagmi-connector',
