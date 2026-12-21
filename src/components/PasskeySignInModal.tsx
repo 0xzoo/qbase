@@ -412,13 +412,12 @@ export function PasskeySignInModal() {
                     </svg>
                     Sign in with Passkey
                   </button>
-                  {accountMethods.ethereum && (
-                    // A link, not a route change: /hypersnap is its own page
-                    // under its own Content-Security-Policy.
-                    <a className="passkey-modal-btn-secondary" href="/hypersnap">
-                      Sign in with Hypersnap
-                    </a>
-                  )}
+                  {/* Always offered: it is the web's only way in with a Farcaster
+                      identity. A link, not a route change: /hypersnap is its own
+                      page under its own Content-Security-Policy. */}
+                  <a className="passkey-modal-btn-secondary" href="/hypersnap">
+                    Sign in with Hypersnap
+                  </a>
                   {accountMethods.ethereum && (
                     <button
                       className="passkey-modal-btn-secondary"
