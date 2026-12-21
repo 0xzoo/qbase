@@ -441,9 +441,10 @@ const QuestionSlide: React.FC<QuestionSlideProps> = ({
   }, [myHistory, responses]);
   const tierLabel = (audience: string) => (audience === 'Private' ? 'secret' : audience.toLowerCase());
 
+  // 'farcaster' rows are people who replied to the question's cast.
   const humanAnswers = useMemo(() =>
     (responses as (Answer | AnswerWFname)[]).filter(
-      r => !('answer_source' in r) || !r.answer_source || r.answer_source === 'human'
+      r => !('answer_source' in r) || !r.answer_source || r.answer_source === 'human' || r.answer_source === 'farcaster'
     ),
     [responses]
   );
@@ -1231,7 +1232,8 @@ const QuestionSlide: React.FC<QuestionSlideProps> = ({
                 const castHash = 'casthash' in response ? (response.casthash as string) : undefined;
                 const likeCount = 'like_count' in response ? (response.like_count as number) : 0;
                 const userHasLiked = 'user_has_liked' in response ? (response.user_has_liked as boolean) : false;
-                
+                const repliedOnFarcaster = 'answer_source' in response && response.answer_source === 'farcaster';
+
                 return (
                   <CompactAnswerCard
                     key={response.id}
@@ -1242,6 +1244,7 @@ const QuestionSlide: React.FC<QuestionSlideProps> = ({
                     avatarUrl={avatarUrl}
                     isOwnAnswer={isOwnAnswer}
                     isAnonymous={isAnonAnswer || isOwnAnon || authorName === '4n0n'}
+                    isFarcasterReply={repliedOnFarcaster}
                     createdAt={response.created_at}
                     questionText={question.stem}
                     className="answer-slide-in"

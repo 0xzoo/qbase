@@ -717,8 +717,8 @@ export type Answer = {
   /** Cached Farcaster recast count for the answer's cast (cast answers only) */
   farcaster_recasts?: number,
 
-  /** Oracle (model-generated) answer fields */
-  answer_source?: 'human' | 'oracle_qlaude' | 'oracle_chatqpt' | 'oracle_qemini';
+  /** Where the answer came from: qbase ('human'), a reply to the question's cast ('farcaster'), or a legacy oracle row */
+  answer_source?: 'human' | 'farcaster' | 'oracle_qlaude' | 'oracle_chatqpt' | 'oracle_qemini';
   /** The specific model version that generated this answer (e.g. 'claude-opus-4-20250514') */
   oracle_model?: string;
   /** Token count for the oracle response */

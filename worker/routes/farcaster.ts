@@ -39,7 +39,11 @@ function farcasterAuthError(auth: { authenticated: boolean }, unauthMessage: str
 /** @polls casts one signed-in person may ask for per day (a wave launch is one). */
 const POLLS_BOT_DAILY_LIMIT = 20;
 
-export async function handleFarcasterRoutes(request: Request, env: Env): Promise<Response | null> {
+export async function handleFarcasterRoutes(
+  request: Request,
+  env: Env,
+  ctx?: { waitUntil: (p: Promise<unknown>) => void },
+): Promise<Response | null> {
   const url = new URL(request.url);
   const pathname = url.pathname;
   const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
@@ -347,6 +351,19 @@ export async function handleFarcasterRoutes(request: Request, env: Env): Promise
           message: "This cast has been deleted on Farcaster",
         });
       }
+
+      // Replies to a text question's cast are public answers. The page already
+      // paid for this read, so ingest from it (idempotent; the sweep covers
+      // questions nobody opens). Off the response path.
+      const ingest = (async () => {
+        try {
+          const { ingestForCastHash } = await import('../services/OrganicReplyService');
+          await ingestForCastHash(env, castHash, replies, { hypersnap });
+        } catch (err) {
+          console.error('[Farcaster] Organic reply ingest failed:', err);
+        }
+      })();
+      if (ctx?.waitUntil) ctx.waitUntil(ingest);
 
       // Flat shape — useFarcasterReplies reads data.cast and data.replies directly.
       return Response.json({

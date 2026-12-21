@@ -17,7 +17,7 @@ vi.mock('@farcasterorg/miniapp-sdk', () => ({
   },
 }));
 
-import { openCastComposer, closeCastComposer, castComposerStore, publishCast } from '../../src/lib/castComposer';
+import { closeCastComposer, castComposerStore, publishCast } from '../../src/lib/castComposer';
 import { composeCast } from '../../src/lib/clientCast';
 
 const requests: { url: string; auth: string | null; body: Record<string, unknown> }[] = [];

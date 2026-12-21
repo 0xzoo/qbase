@@ -402,8 +402,14 @@ async function onCastDeleted(event: CastDeletedEvent, env: Env): Promise<void> {
   ).bind(castHash).first() as { question_id: string; author_fid: number } | null;
 
   if (!question) {
-    // Not a tracked question; nothing to do. Answer-side deletions are
-    // reconciled via answer_meta in Phase 2.
+    // Not a tracked question. If it was an organic reply we ingested as a
+    // public text answer, the answer goes with the cast.
+    const { findOrganicAnswerByCast, removeOrganicAnswer } = await import('../services/OrganicReplyService');
+    const organic = await findOrganicAnswerByCast(env, castHash);
+    if (organic) {
+      await removeOrganicAnswer(env, organic.id, organic.question_id);
+      console.log('[Webhook/Hypersnap] Removed organic answer for deleted reply', castHash);
+    }
     return;
   }
 

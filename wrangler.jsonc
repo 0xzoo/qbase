@@ -232,6 +232,7 @@
 	 * Cron Triggers
 	 * https://developers.cloudflare.com/workers/configuration/cron-triggers/
  *   slash-2 (every 2 min) → Hypersnap reconciler (Phase 2)
+ *   slash-10 (every 10 min) → organic replies sweep (replies to text question casts → public answers)
  *   0 * * * * (hourly) → orphan sweep (alert on stale unreconciled rows)
  *   0 0/8 * * * (3x/day) → topic metrics + Q agent analysis
  *   0 0 * * 0 (weekly Sun) → oracle settlement
@@ -239,6 +240,7 @@
 	"triggers": {
 		"crons": [
 			// "*/2 * * * *",   // Hypersnap reconciler — paused (no users yet)
+			"*/10 * * * *",     // Organic replies sweep (OrganicReplyService)
 			"0 * * * *",
 			"0 0/8 * * *"
 			]

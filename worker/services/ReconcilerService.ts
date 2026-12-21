@@ -21,6 +21,7 @@
 
 import { createHypersnapService, type HypersnapService, type HypersnapCast } from './HypersnapService';
 import { VectorService } from './VectorService';
+import { ingestOrganicReply, isRetryableSkip, resolveTarget } from './OrganicReplyService';
 
 type Env = any;
 
@@ -98,7 +99,7 @@ async function reconcileRow(
   if (!row.question_id) {
     // Could be a reply to a known question (answer-side) or a truly unparseable cast
     if (row.parent_hash) {
-      const reconciled = await tryReconcileAnswer(row, env, now);
+      const reconciled = await tryReconcileAnswer(row, env, now, hypersnap);
       if (reconciled) {
         stats.reconciled++;
         return;
@@ -216,7 +217,7 @@ async function reconcileOrphan(
     ).bind(row.parent_hash).first() as { question_id: string } | null;
 
     if (parent) {
-      const reconciled = await tryReconcileAnswer(row, env, now);
+      const reconciled = await tryReconcileAnswer(row, env, now, hypersnap);
       if (reconciled) {
         stats.reconciled++;
         return;
@@ -322,8 +323,19 @@ async function reconstructQuestionMeta(
 /**
  * Try to reconcile a pending cast as a public answer (reply to a known question).
  * Returns true if successfully reconciled.
+ *
+ * A reply to a TEXT question's cast (or a text-question wave's cast) becomes a
+ * real public answer through OrganicReplyService — the same rows the sweep
+ * writes, so the two paths never disagree. A reply to any other question type
+ * is conversation, not a selection: it is marked reconciled and nothing is
+ * written.
  */
-async function tryReconcileAnswer(row: PendingRow, env: Env, now: number): Promise<boolean> {
+async function tryReconcileAnswer(
+  row: PendingRow,
+  env: Env,
+  now: number,
+  hypersnap: HypersnapService | null,
+): Promise<boolean> {
   // Find the parent question
   const parent = await env.DB.prepare(
     'SELECT question_id FROM question_meta WHERE cast_hash = ? LIMIT 1',
@@ -342,20 +354,47 @@ async function tryReconcileAnswer(row: PendingRow, env: Env, now: number): Promi
     return true;
   }
 
-  // Organic reply from Farcaster (not submitted through qbase write path)
-  // Create a minimal answer_meta entry
-  const answerId = `reconciled-${row.cast_hash.slice(2, 12)}-${Date.now()}`;
-  await env.DB.batch([
-    env.DB.prepare(
-      `INSERT OR IGNORE INTO answer_meta (id, question_id, reply_cast_hash, replied_to_hash, responder_fid, privacy_tier, created_at)
-       VALUES (?, ?, ?, ?, ?, 'public', ?)`,
-    ).bind(answerId, parent.question_id, row.cast_hash, row.parent_hash, row.author_fid, now),
-    env.DB.prepare(
-      'UPDATE pending_cast_index SET reconciled = 1, notes = ? WHERE cast_hash = ?',
-    ).bind('reconciled as organic public answer', row.cast_hash),
-  ]);
+  const { target, reason } = await resolveTarget(env, row.parent_hash!);
+  if (!target) {
+    await markReconciled(env, row.cast_hash, `reply to a ${reason === 'non_text' ? 'non-text' : 'untracked'} question — not an answer`);
+    return true;
+  }
 
-  console.log(`[Reconciler] Reconciled organic answer ${row.cast_hash} → question ${parent.question_id}`);
+  // Prefer the hub's copy of the cast (timestamp, username); the webhook row
+  // carries enough to ingest when the hub is unreachable.
+  let cast: HypersnapCast | null = null;
+  if (hypersnap) {
+    try {
+      cast = await hypersnap.getCastByHash(row.cast_hash);
+    } catch (e) {
+      console.warn(`[Reconciler] getCastByHash failed for reply ${row.cast_hash}:`, e);
+    }
+  }
+  cast ??= {
+    hash: row.cast_hash,
+    author: { fid: row.author_fid },
+    text: row.cast_text ?? '',
+    parent_hash: row.parent_hash,
+    parent_url: null,
+    embeds: [],
+    timestamp: new Date(now).toISOString(),
+  };
+
+  const result = await ingestOrganicReply(env, target, cast, { now: () => now });
+  if (result.status === 'skipped' && isRetryableSkip(result.reason)) {
+    // Nothing decided (node or database did not answer): leave the row for the next pass.
+    await flagRow(env, row.cast_hash, `organic reply: ${result.reason}, retrying`, now);
+    return false;
+  }
+  const note = result.status === 'ingested'
+    ? `reconciled as organic public answer ${result.answerId}`
+    : result.status === 'exists'
+      ? 'answer already tracked in answer_meta'
+      : `organic reply skipped: ${result.reason}`;
+  await markReconciled(env, row.cast_hash, note);
+  if (result.status === 'ingested') {
+    console.log(`[Reconciler] Reconciled organic answer ${row.cast_hash} → question ${parent.question_id}`);
+  }
   return true;
 }
 

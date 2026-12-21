@@ -54,6 +54,9 @@ import { handleAdminAccountMigrate } from './routes/admin-account-migrate';
 import { TopicAnalyticsService } from './services/TopicAnalyticsService';
 import { runReconciler, runOrphanSweep } from './services/ReconcilerService';
 import { reconcileMissingVectors } from './services/VectorReconciler';
+import { sweepOrganicReplies } from './services/OrganicReplyService';
+import { createHypersnapService } from './services/HypersnapService';
+import { handleAdminOrganicReplies } from './routes/admin-organic-replies';
 
 // Queue consumers
 import { handleAnswerCastBatch, type AnswerCastMessage } from './queues/answerCastConsumer';
@@ -194,6 +197,10 @@ export default {
         const r = await handleAdminQuizStats(request, env);
         if (r) return r;
       }
+      if (url.pathname === '/api/admin/organic-replies/sweep') {
+        const r = await handleAdminOrganicReplies(request, env);
+        if (r) return r;
+      }
       if (url.pathname === '/api/admin/anon-seal-migrate') {
         const r = await handleAdminAnonSealMigrate(request, env);
         if (r) return r;
@@ -231,7 +238,7 @@ export default {
       if (url.pathname.startsWith('/api/farcaster/') ||
           url.pathname.match(/^\/api\/user\/\d+\/avatar$/) ||
           url.pathname.startsWith('/api/channels/')) {
-        const r = await handleFarcasterRoutes(request, env);
+        const r = await handleFarcasterRoutes(request, env, ctx);
         if (r) return r;
       }
 
@@ -447,6 +454,21 @@ export default {
         );
       } catch (err) {
         console.error('[Reconciler] Pass failed:', err);
+      }
+    }
+
+    // ── Organic replies (every 10 min): replies to text question casts → public answers ──
+    if (cronExpr === '*/10 * * * *') {
+      try {
+        const start = Date.now();
+        const stats = await sweepOrganicReplies(env, { hypersnap: createHypersnapService(env) });
+        console.log(
+          `[OrganicReply] Sweep done in ${Date.now() - start}ms — ` +
+          `targets=${stats.targets} processed=${stats.processed} ingested=${stats.ingested} ` +
+          `existing=${stats.existing} skipped=${stats.skipped} removed=${stats.removed} errors=${stats.errors}`,
+        );
+      } catch (err) {
+        console.error('[OrganicReply] Sweep failed:', err);
       }
     }
 
