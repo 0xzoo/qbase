@@ -1,0 +1,68 @@
+/* /hypersnap — one column, one card. Tokens come from index.css. */
+.hs-page {
+  min-height: 100vh;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 48px 16px 64px;
+  background: var(--qbase-bg);
+  color: var(--qbase-text);
+  font-family: var(--font-body);
+}
+.hs-card {
+  width: 100%;
+  max-width: 480px;
+  background: var(--qbase-bg-ivory);
+  border-radius: 16px;
+  padding: 28px 24px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06), 0 8px 24px rgba(15, 23, 42, 0.06);
+}
+.hs-logo { height: 28px; width: auto; margin-bottom: 20px; }
+.hs-title { font-family: var(--font-display); font-size: 22px; font-weight: 700; line-height: 1.25; margin: 0 0 8px; }
+.hs-lede { font-size: 15px; line-height: 1.5; color: var(--qbase-text-dim); margin: 0 0 20px; }
+.hs-section { border-top: 1px solid var(--qbase-bg-slate); padding-top: 18px; margin-top: 18px; }
+.hs-section h2 { font-size: 15px; font-weight: 600; margin: 0 0 6px; }
+.hs-section p { font-size: 14px; line-height: 1.5; color: var(--qbase-text-dim); margin: 0 0 12px; }
+.hs-button {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 100%; min-height: 44px; padding: 10px 16px;
+  border: 0; border-radius: 10px;
+  background: var(--deep-blue); color: #fff;
+  font: inherit; font-size: 15px; font-weight: 600; cursor: pointer;
+}
+.hs-button:hover:not(:disabled) { background: var(--ocean-blue); }
+.hs-button:disabled { opacity: 0.5; cursor: not-allowed; }
+.hs-button.is-quiet { background: transparent; color: var(--qbase-text); border: 1px solid var(--qbase-bg-slate); }
+.hs-button.is-quiet:hover:not(:disabled) { background: var(--hover-bg); }
+.hs-button:focus-visible, .hs-secret:focus-visible, .hs-link:focus-visible, .hs-choice:focus-visible {
+  outline: 2px solid var(--deep-blue); outline-offset: 2px;
+}
+.hs-secret {
+  width: 100%; min-height: 84px; resize: vertical;
+  padding: 10px 12px; margin-bottom: 8px;
+  border: 1px solid var(--qbase-bg-slate); border-radius: 10px;
+  background: var(--qbase-bg); color: var(--qbase-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 14px; line-height: 1.5;
+}
+.hs-secret.is-hidden { -webkit-text-security: disc; text-security: disc; }
+.hs-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
+.hs-link { background: none; border: 0; padding: 0; font: inherit; font-size: 13px; color: var(--deep-blue); cursor: pointer; text-decoration: underline; }
+.hs-facts { list-style: none; margin: 0 0 16px; padding: 0; font-size: 14px; }
+.hs-facts li { display: flex; justify-content: space-between; gap: 16px; padding: 8px 0; border-bottom: 1px solid var(--qbase-bg-slate); }
+.hs-facts li:last-child { border-bottom: 0; }
+.hs-facts span:first-child { color: var(--qbase-text-dim); flex-shrink: 0; }
+.hs-facts span:last-child { text-align: right; overflow-wrap: anywhere; }
+.hs-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+.hs-note { font-size: 13px; line-height: 1.5; color: var(--qbase-text-dim); margin: 12px 0 0; }
+.hs-error {
+  font-size: 14px; line-height: 1.45; margin: 0 0 16px; padding: 10px 12px; border-radius: 10px;
+  background: rgba(220, 38, 38, 0.1); color: #b91c1c;
+}
+[data-theme="dark"] .hs-error { color: #fca5a5; }
+.hs-choice {
+  display: flex; justify-content: space-between; width: 100%; padding: 12px;
+  margin-bottom: 8px; border: 1px solid var(--qbase-bg-slate); border-radius: 10px;
+  background: transparent; color: inherit; font: inherit; font-size: 14px; cursor: pointer; text-align: left;
+}
+.hs-choice:hover { background: var(--hover-bg); }
+.hs-status { font-size: 15px; margin: 4px 0 0; }

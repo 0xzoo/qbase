@@ -26,5 +26,5 @@ export type { ReactionProvider, ReactionPayload, ReactionResult } from './Reacti
 export { ReactionRouter, initReactionRouter } from './ReactionRouter';
 export { HubReactionProvider } from './HubReactionProvider';
 export { NeynarReactionProvider } from './NeynarReactionProvider';
-export { hubSignerLookup } from './hubSignerLookup';
+export { hubSignerLookup, userHubSignerLookup } from './hubSignerLookup';
 export type { HubSigner } from './hubSignerLookup';

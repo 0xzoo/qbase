@@ -144,6 +144,11 @@ export class HypersnapService {
   }
 
   /** POST a signed hub message; throws HypersnapError on a non-2xx reply. */
+  /** Submit an already-signed hub message (a KEY_ADD built elsewhere). */
+  async submitMessage(encoded: Uint8Array): Promise<void> {
+    await this.submit(encoded);
+  }
+
   private async submit(encoded: Uint8Array): Promise<any> {
     const res = await this.fetchImpl(`${this.hubEndpoint}/v1/submitMessage`, {
       method: 'POST',

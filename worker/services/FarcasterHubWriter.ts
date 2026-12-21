@@ -113,6 +113,8 @@ const MessageType = {
   REACTION_REMOVE: 4,
   LINK_ADD: 5,
   LINK_REMOVE: 6,
+  KEY_ADD: 16,
+  KEY_REMOVE: 17,
 } as const;
 const CastType = { CAST: 0, LONG_CAST: 1, TEN_K_CAST: 2 };
 const ReactionType = { NONE: 0, LIKE: 1, RECAST: 2 } as const;
@@ -231,6 +233,40 @@ interface MessageData {
   castAddBody?: CastAddBody;
   castRemoveBody?: CastRemoveBody;
   reactionBody?: ReactionBody;
+  keyAddBody?: KeyAddBody;
+}
+
+/** Gasless signer registration (FIP-266). Field numbers follow Hypersnap's message.proto. */
+interface KeyAddBody {
+  key: Uint8Array;
+  keyType: number;
+  custodySignature: Uint8Array;
+  deadline: number;
+  nonce: number;
+  metadata: Uint8Array;
+  metadataType: number;
+  scopes: number[];
+  ttl: number;
+}
+
+function encodeKeyAddBody(msg: KeyAddBody): Uint8Array {
+  const buf: number[] = [];
+  writeBytesField(buf, 1, msg.key);
+  writeUint32Field(buf, 2, msg.keyType);
+  writeBytesField(buf, 3, msg.custodySignature);
+  writeUint32Field(buf, 4, msg.deadline);
+  writeUint32Field(buf, 5, msg.nonce);
+  writeBytesField(buf, 6, msg.metadata);
+  writeUint32Field(buf, 7, msg.metadataType);
+  // field 8 (registration_tx_hash) is optional and unused.
+  if (msg.scopes.length > 0) {
+    // repeated int32, packed (the proto3 default).
+    const packed: number[] = [];
+    for (const scope of msg.scopes) writeVarint(packed, scope);
+    writeBytesField(buf, 9, new Uint8Array(packed));
+  }
+  writeUint32Field(buf, 10, msg.ttl);
+  return finishBuf(buf);
 }
 
 function encodeMessageData(msg: MessageData): Uint8Array {
@@ -247,6 +283,9 @@ function encodeMessageData(msg: MessageData): Uint8Array {
   }
   if (msg.reactionBody !== undefined) {
     writeMessageField(buf, 7, () => encodeReactionBody(msg.reactionBody!));
+  }
+  if (msg.keyAddBody !== undefined) {
+    writeMessageField(buf, 19, () => encodeKeyAddBody(msg.keyAddBody!));
   }
   return finishBuf(buf);
 }
@@ -488,4 +527,53 @@ export function makeReactionRemoveMessage(
   );
 }
 
-export { bytesToHex, hexToBytes, MessageType, ReactionType };
+export interface KeyAddParams {
+  /** The Ed25519 public key being registered (32 bytes). */
+  key: Uint8Array;
+  /** EIP-712 `KeyAdd` signature from the FID's custody address (65 bytes). */
+  custodySignature: Uint8Array;
+  /** Farcaster-epoch seconds after which the custody signature is void. */
+  deadline: number;
+  /** Must be greater than the FID's current user nonce on the node. */
+  nonce: number;
+  /** ABI-encoded SignedKeyRequestMetadata. */
+  metadata: Uint8Array;
+  /** MessageType values the key may sign. */
+  scopes: number[];
+  /** Sliding expiry window in seconds (node maximum: 90 days). */
+  ttl: number;
+}
+
+/**
+ * A gasless KEY_ADD (FIP-266). The envelope is signed by the key being added:
+ * that is the node's proof the submitter holds it, and why this message type
+ * is exempt from the "signer must already be registered" check.
+ */
+export function makeKeyAddMessage(
+  params: KeyAddParams,
+  dataOptions: DataOptions,
+  newSignerKeyHex: string,
+): Uint8Array {
+  return signAndEncode(
+    {
+      type: MessageType.KEY_ADD,
+      fid: dataOptions.fid,
+      timestamp: dataOptions.timestamp ?? getFarcasterTime(),
+      network: dataOptions.network,
+      keyAddBody: {
+        key: params.key,
+        keyType: 1,
+        custodySignature: params.custodySignature,
+        deadline: params.deadline,
+        nonce: params.nonce,
+        metadata: params.metadata,
+        metadataType: 1,
+        scopes: params.scopes,
+        ttl: params.ttl,
+      },
+    },
+    newSignerKeyHex,
+  );
+}
+
+export { bytesToHex, hexToBytes, getFarcasterTime, FARCASTER_EPOCH, MessageType, ReactionType };

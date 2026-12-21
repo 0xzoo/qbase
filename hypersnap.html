@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="referrer" content="no-referrer" />
+  <meta name="robots" content="noindex" />
+  <title>Connect Hypersnap · qbase</title>
+</head>
+
+<body>
+  <!--
+    A recovery phrase may be typed into this page, so it is its own small
+    bundle (vite.hypersnap.config.ts) served under a strict
+    Content-Security-Policy (public/_headers): no inline script, no
+    third-party script, and network access to qbase's own origin only.
+    Keep it that way: nothing inline here.
+  -->
+  <div id="root"></div>
+  <script type="module" src="/src/hypersnap/main.tsx"></script>
+</body>
+
+</html>

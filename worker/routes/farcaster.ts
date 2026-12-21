@@ -329,6 +329,12 @@ export async function handleFarcasterRoutes(request: Request, env: Env): Promise
         return Response.json({ error: 'signer_uuid required' }, { status: 400 });
       }
 
+      // A Hypersnap signer row ('hs:<key>') is written only by the gasless
+      // KEY_ADD flow; saving it here would relabel it as a Neynar signer.
+      if (body.signer_uuid.startsWith('hs:')) {
+        return Response.json({ error: 'not_a_neynar_signer' }, { status: 400 });
+      }
+
       const { SignerService } = await import('../services/SignerService');
       // SECURITY: the signer row is bound to the AUTHENTICATED fid. body.fid may only
       // be used as a cross-check — it was previously written straight into

@@ -75,11 +75,41 @@ async function main() {
   }
 
   // Derive account from mnemonic or private key
-  const account = mnemonic
+  let account = mnemonic
     ? mnemonicToAccount(mnemonic)
     : privateKeyToAccount(custodyKey!);
-  console.log(`Using custody address: ${account.address} for FID ${fid}`);
   console.log(`Registering on node: ${HYPERSNAP_BASE}`);
+
+  // The node rejects a signature from any address but the FID's custody
+  // address, so settle that locally before signing anything. A phrase whose
+  // first address is not the custody address may still hold it at a later
+  // index (a wallet with several accounts).
+  const custody = await custodyAddressOf(fid);
+  if (custody && account.address.toLowerCase() !== custody) {
+    let found = false;
+    if (mnemonic) {
+      for (let i = 1; i < 20 && !found; i++) {
+        const candidate = mnemonicToAccount(mnemonic, { addressIndex: i });
+        if (candidate.address.toLowerCase() === custody) {
+          account = candidate;
+          found = true;
+          console.log(`Custody address found at address index ${i} of this phrase.`);
+        }
+      }
+    }
+    if (!found) {
+      console.error(`\nThis ${mnemonic ? 'phrase' : 'key'} does not control FID ${fid}.`);
+      console.error(`  FID ${fid} custody address: ${custody}`);
+      console.error(`  ${mnemonic ? 'phrase derives (index 0)' : 'key address'}:  ${account.address.toLowerCase()}`);
+      if (mnemonic) console.error('  Address indexes 0-19 of the phrase were checked; none match.');
+      const owned = await fidOfCustody(account.address);
+      console.error(owned
+        ? `  That address is the custody address of FID ${owned}: rerun with FID=${owned}, or use the phrase for FID ${fid}.`
+        : '  That address is not the custody address of any FID on this node.');
+      process.exit(1);
+    }
+  }
+  console.log(`Using custody address: ${account.address} for FID ${fid}`);
 
   // -- Oracle-council webhook (run with COUNCIL=1) --
   // Registers a cast_created subscription for casts MENTIONING @qgent (QGENT_FID).
@@ -165,12 +195,38 @@ async function main() {
 
   // -- Summary --
   console.log('\n--- Done ---');
-  if (createSecret) {
-    console.log(`\nNext step:\n  wrangler secret put HYPERSNAP_WEBHOOK_SECRET\n  # paste: ${createSecret}`);
+  const newSecrets = [createSecret, deleteSecret].filter(Boolean).join(',');
+  if (newSecrets) {
+    // `secret put` replaces the value, and each webhook on each node has its
+    // own secret: the worker needs every one of them in the list.
+    console.log('\nNext step: APPEND both secrets to HYPERSNAP_WEBHOOK_SECRET (comma-separated, keep the ones already there):');
+    console.log('  npx wrangler secret put HYPERSNAP_WEBHOOK_SECRET --config wrangler.jsonc');
+    console.log(`  # paste: <existing-secrets>,${newSecrets}`);
   }
-  if (deleteSecret && deleteSecret !== createSecret) {
-    console.log(`\n⚠️  The cast_deleted webhook has a DIFFERENT secret. You may need to handle both.`);
-    console.log(`  Or use the same secret by creating one webhook with both event types.`);
+}
+
+/** Lower-cased custody address of a FID, or null when the node cannot say. */
+async function custodyAddressOf(fid: number): Promise<string | null> {
+  try {
+    const res = await fetch(`${HYPERSNAP_BASE}/v2/farcaster/user/bulk?fids=${fid}`);
+    if (!res.ok) return null;
+    const data = (await res.json()) as { users?: Array<{ custody_address?: string }> };
+    return data.users?.[0]?.custody_address?.toLowerCase() ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** The FID an address is the custody address of (on-chain accounts only), or null. */
+async function fidOfCustody(address: string): Promise<number | null> {
+  try {
+    const res = await fetch(`${HYPERSNAP_BASE}/v1/onChainIdRegistryEventByAddress?address=${address}`);
+    if (!res.ok) return null;
+    const data = (await res.json()) as { fid?: number | string };
+    const n = Number(data.fid);
+    return Number.isSafeInteger(n) && n > 0 ? n : null;
+  } catch {
+    return null;
   }
 }
 

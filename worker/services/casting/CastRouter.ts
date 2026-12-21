@@ -4,10 +4,10 @@
  * Replaces the if/else branching in farcaster.ts with a priority-ordered
  * provider list. The first provider that canPublish() wins.
  *
- * Current priority (Option A — Snapchain-first):
- *   1. SnapchainCastProvider  (primary — same hub protocol, no Neynar dep on writes)
- *   2. NeynarCastProvider     (fallback — grandfathered Neynar signers)
- *   3. HypersnapCastProvider  (future — non-Farcaster user onboarding)
+ * Priority:
+ *   1. HypersnapCastProvider  (a person's own gasless signer on Hypersnap)
+ *   2. SnapchainCastProvider  (bots, when SNAPCHAIN_HUB_ENDPOINT is set)
+ *   3. NeynarCastProvider     (fallback — grandfathered Neynar signers, bots)
  *
  * Adding a new provider = add it to the list + register in initCastRouter().
  * No route handler changes needed.
@@ -16,8 +16,9 @@
 import type { CastProvider, CastPayload, CastResult } from './CastProvider';
 import { NeynarCastProvider } from './NeynarCastProvider';
 import { SnapchainCastProvider, snapchainSignerLookup } from './SnapchainCastProvider';
-// Uncomment when activating Hypersnap for new user onboarding:
-// import { HypersnapCastProvider } from './HypersnapCastProvider';
+import { HypersnapCastProvider } from './HypersnapCastProvider';
+import { userHubSignerLookup } from './hubSignerLookup';
+import { signerState } from '../hypersnap/GaslessSignerService';
 
 // ---------------------------------------------------------------------------
 // Router
@@ -102,7 +103,19 @@ export class CastRouter {
 export function initCastRouter(env: any): CastRouter {
   const providers: CastProvider[] = [];
 
-  // 1. Snapchain — primary write path for existing Farcaster users.
+  // 1. Hypersnap — a person's own signer. People only: the bot accounts keep
+  //    their existing path below until a bot cast through hs1 has been seen
+  //    to reach the Snapchain side.
+  if (env.HYPERSNAP_ENDPOINT) {
+    providers.push(
+      new HypersnapCastProvider({
+        signerLookup: userHubSignerLookup,
+        onSignerRejected: (fid, e) => signerState(e, fid),
+      })
+    );
+  }
+
+  // 2. Snapchain — bot accounts with a Snapchain-registered key.
   //    Uses FarcasterHubWriter + Snapchain hub endpoint.
   const snapchainEndpoint = env.SNAPCHAIN_HUB_ENDPOINT;
   if (snapchainEndpoint) {
@@ -114,28 +127,13 @@ export function initCastRouter(env: any): CastRouter {
     );
   }
 
-  // 2. Neynar — fallback for grandfathered signers.
-  //    Once all signers are migrated to Snapchain, this can be removed.
+  // 3. Neynar — fallback for grandfathered signers.
   if (env.NEYNAR_API_KEY) {
     providers.push(new NeynarCastProvider());
   }
 
-  // 3. Hypersnap — uncomment when onboarding non-Farcaster users.
-  // const hypersnapEndpoint = env.HYPERSNAP_ENDPOINT;
-  // if (hypersnapEndpoint) {
-  //   providers.push(
-  //     new HypersnapCastProvider({
-  //       hubEndpoint: hypersnapEndpoint,
-  //       signerLookup: async (fid, _env) => {
-  //         // Hypersnap-native FID signer lookup (TBD)
-  //         return null;
-  //       },
-  //     })
-  //   );
-  // }
-
   if (providers.length === 0) {
-    throw new Error('No cast providers configured. Set SNAPCHAIN_HUB_ENDPOINT or NEYNAR_API_KEY.');
+    throw new Error('No cast providers configured. Set HYPERSNAP_ENDPOINT, SNAPCHAIN_HUB_ENDPOINT or NEYNAR_API_KEY.');
   }
 
   return new CastRouter(providers, { fallbackToNext: true });

@@ -9,6 +9,7 @@ import { handleSnapRoutes } from './routes/snap';
 import { handleOGRoutes } from './routes/og';
 import { handleAuthRoutes } from './routes/auth';
 import { handleAccountRoutes } from './routes/account';
+import { handleHypersnapRoutes } from './routes/hypersnap';
 import { handleAdminRoutes } from './routes/admin';
 import { handleUserRoutes } from './routes/users';
 import { handleFollowRoutes } from './routes/follows';
@@ -143,6 +144,11 @@ export default {
       // Account sign-in methods + credential linking (docs/specs/account-root.md §6.2)
       if (url.pathname === '/api/auth/methods' || url.pathname.startsWith('/api/auth/siwe/') || url.pathname.startsWith('/api/auth/world/') || url.pathname.startsWith('/api/account/')) {
         const r = await handleAccountRoutes(request, env);
+        if (r) return r;
+      }
+      // Sign in with Hypersnap + a person's own signer (gasless KEY_ADD)
+      if (url.pathname.startsWith('/api/auth/hypersnap/') || url.pathname.startsWith('/api/hypersnap/')) {
+        const r = await handleHypersnapRoutes(request, env);
         if (r) return r;
       }
       // Auth routes: /api/auth/*

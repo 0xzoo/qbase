@@ -82,7 +82,14 @@ export async function issueNonce(env: Env): Promise<string> {
  * verified ENS name. The nonce is single-use and consumed before the
  * signature is checked.
  */
-export async function verifySiwe(env: Env, requestUrl: string, message: string, signature: Hex): Promise<{ address: `0x${string}`; ensName: string | null }> {
+export async function verifySiwe(
+  env: Env,
+  requestUrl: string,
+  message: string,
+  signature: Hex,
+  /** `ens: false` skips the name lookup (Sign in with Hypersnap proves an address, not a name). */
+  opts: { ens?: boolean } = {},
+): Promise<{ address: `0x${string}`; ensName: string | null }> {
   if (typeof message !== 'string' || typeof signature !== 'string' || !/^0x[0-9a-fA-F]+$/.test(signature)) throw new SiweError('invalid_request');
   const parsed = parseSiweMessage(message);
   if (!parsed.address || !parsed.nonce || !parsed.domain) throw new SiweError('invalid_message');
@@ -105,5 +112,5 @@ export async function verifySiwe(env: Env, requestUrl: string, message: string, 
   if (!ok) ok = await deps.verifyViaRpc(env, message, signature, domain, parsed.nonce).catch(() => false);
   if (!ok) throw new SiweError('bad_signature');
 
-  return { address, ensName: await deps.resolveEnsName(env, address) };
+  return { address, ensName: opts.ens === false ? null : await deps.resolveEnsName(env, address) };
 }
