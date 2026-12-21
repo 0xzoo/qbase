@@ -8,7 +8,7 @@
 // blob only keeps ephemeral session state. Mirrors the bartlet pattern at
 // `worker/services/bartlet/session.ts`.
 //
-// Like bartlet, values airdrops 4.42M $QQ on completion (Neynar-gated, with
+// Like bartlet, values airdrops 4.42M $QQ on completion (identity-gated, with
 // a 1000-slot cohort cap). The gated result-tier export is checked
 // separately at render time against live $QQ balance, so there's no `paid`
 // flag in session state — only the airdrop status is cached.

@@ -245,8 +245,8 @@ export async function handleValuesSnap(
   // hit.
   session.openTextScores = await classifyOpenText(env, session.answers);
 
-  // Airdrop pipeline (Neynar gate, cohort cap, vault distribute, ledger).
-  // Best-effort: a Neynar/RPC failure shouldn't block the result snap.
+  // Airdrop pipeline (identity gate, cohort cap, vault distribute, ledger).
+  // Best-effort: a node/RPC failure shouldn't block the result snap.
   let airdropOutcome: AirdropOutcome;
   try {
     airdropOutcome = await runValuesAirdrop({ env, fid: session.fid, sid: session.id });
@@ -331,7 +331,7 @@ async function getOrComputeDimNarratives(
 // Re-run the airdrop pipeline on result-page load when prior runs were
 // non-terminal (disabled / errored) or never attempted. Catches users who
 // completed before VALUES_AIRDROP_ENABLED was set, or whose airdrop hit a
-// transient Neynar/RPC failure. The D1 dedup on (quiz_id, fid) is the
+// transient node/RPC failure. The D1 dedup on (quiz_id, fid) is the
 // idempotency lock — a re-run after a real success is harmless.
 const AIRDROP_RETRYABLE = new Set<string | undefined>(['disabled', 'error', undefined]);
 
@@ -628,7 +628,7 @@ export async function handleValuesApi(
     const result = freeTierResult(session.answers, openText);
 
     // Run airdrop-retry + gate check in parallel — both are independent
-    // Neynar + RPC hits, no reason to serialize them.
+    // node + RPC hits, no reason to serialize them.
     const [, gateRes] = await Promise.all([
       retryAirdropIfNeeded(env, session),
       checkQQGate(env, session.fid).catch((e) => {

@@ -4,7 +4,7 @@
 //
 // Pieces, in order:
 //   1. Per-quiz dedup (quiz_airdrops PK = (quiz_id, fid))
-//   2. Neynar score gate
+//   2. Identity gate: a World ID credential on the account (StandingService)
 //   3. Verified eth address resolution (verified_addresses → custody fallback)
 //   4. Atomic cohort counter bump + cap check
 //   5. $QQ.distribute via the AirdropVault on Base
@@ -18,7 +18,8 @@ import { createPublicClient, createWalletClient, http, parseUnits } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { base } from 'viem/chains';
 import type { Hex } from 'viem';
-import { fetchNeynarUser, type NeynarUser } from './NeynarUserService';
+import { initFarcasterData, type FarcasterUser } from './farcaster';
+import { hasWorldCredential } from './StandingService';
 import { userKeyForFid } from './accounts/AccountService';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -30,7 +31,6 @@ export interface QuizAirdropConfig {
   quizId: string;
   enabled: boolean;
   amountTokens: string; // whole-token string, e.g. '4420000'
-  neynarScoreThreshold: number;
   // Cohort cap is read from quiz_cohort_counters at migration time. The
   // config carries it so callers can branch on cap-exhaustion logic without
   // a separate read.
@@ -39,7 +39,7 @@ export interface QuizAirdropConfig {
 
 export interface AirdropContext {
   /**
-   * The taker's Farcaster fid: the Neynar gate and the payout address come
+   * The taker's Hypersnap fid: the identity gate and the payout address come
    * from it. 0 for an account with no fid (no verified address → skipped).
    * The dedup key (quiz_airdrops.fid) is the person key derived from it.
    */
@@ -66,7 +66,7 @@ export async function runQuizAirdrop(
   if (!ctx.fid) return { kind: 'not_eligible', reason: 'no_address' };
 
   // quiz_airdrops.fid is a person key (account-root §5): the fid before the
-  // cutover, the account id after. Neynar + the payout address stay on the fid.
+  // cutover, the account id after. The gate + the payout address stay on the fid.
   const userKey = await userKeyForFid(env, ctx.fid);
 
   // 1. Dedup: has this person already been airdropped for this quiz?
@@ -79,17 +79,26 @@ export async function runQuizAirdrop(
     return { kind: 'already_claimed', txHash: existing.tx_hash as string };
   }
 
-  // 2. Neynar score gate.
-  const neynar = await fetchNeynarUser(env, ctx.fid);
-  if (!neynar) {
-    return { kind: 'error', error: 'neynar lookup failed' };
+  // 2. Identity gate. Tokens leave the vault below and a Hypersnap account is
+  // free to create, so follower counts prove nothing here: only a World ID
+  // credential on the account counts. (`reason: 'score'` is the stored name of
+  // this refusal from when the gate was a third-party score.)
+  let verified: boolean;
+  try {
+    verified = await hasWorldCredential(env, ctx.fid);
+  } catch (e) {
+    return { kind: 'error', error: `identity lookup failed: ${e instanceof Error ? e.message : String(e)}` };
   }
-  if ((neynar.score ?? 0) < config.neynarScoreThreshold) {
+  if (!verified) {
     return { kind: 'not_eligible', reason: 'score' };
   }
 
   // 3. Address resolution.
-  const toAddress = pickRecipientAddress(neynar);
+  const profile = await initFarcasterData(env).getUser(ctx.fid).catch(() => null);
+  if (!profile) {
+    return { kind: 'error', error: 'profile lookup failed' };
+  }
+  const toAddress = pickRecipientAddress(profile);
   if (!toAddress) {
     return { kind: 'not_eligible', reason: 'no_address' };
   }
@@ -154,7 +163,7 @@ export async function runQuizAirdrop(
   return { kind: 'success', txHash, amountTokens: config.amountTokens };
 }
 
-export function pickRecipientAddress(user: NeynarUser): string | null {
+export function pickRecipientAddress(user: FarcasterUser): string | null {
   const primary = user.verified_addresses?.primary?.eth_address;
   if (primary) return primary;
   const eth = user.verified_addresses?.eth_addresses?.[0];

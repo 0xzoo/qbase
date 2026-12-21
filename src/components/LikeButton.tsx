@@ -10,8 +10,9 @@
 
 import React, { useState, useEffect } from 'react';
 import { Heart } from 'lucide-react';
+import { sdk } from '@farcaster/miniapp-sdk';
 import { useAuth } from '../context/AuthContext';
-import { FARCASTER_REQUIRED_MESSAGE, isFarcasterRequired, isFarcasterRequiredBody } from '../lib/farcasterRequired';
+import { FARCASTER_REQUIRED_MESSAGE, isFarcasterRequiredBody } from '../lib/farcasterRequired';
 import './LikeButton.css';
 
 interface LikeButtonProps {
@@ -38,49 +39,20 @@ interface LikeButtonProps {
 }
 
 /**
- * Walk the user through creating + approving a Neynar signer. Used when the
- * server returns 403 needsSigner from the question-like endpoint.
+ * A question like is a reaction on Hypersnap, signed by a key the person
+ * authorised on /hypersnap. Without one (403 needsSigner) the person is
+ * offered that page: its own document, so it is a real navigation in the
+ * browser and an external open inside a mini app. The like is not retried:
+ * they come back and tap again.
  */
-async function bootstrapSignerInteractive(getAuthToken: () => string | null): Promise<boolean> {
+async function offerSignerSetup(isMiniApp: boolean): Promise<void> {
   const proceed = window.confirm(
-    'To like questions, connect your Farcaster account. This opens a new tab to approve a signer. Continue?'
+    'To like questions, connect your account so qbase can post the like as you. Open the connect page?'
   );
-  if (!proceed) return false;
-
-  const token = getAuthToken();
-  if (!token) return false;
-
-  const createRes = await fetch('/api/farcaster/signer/create', {
-    method: 'POST',
-    headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
-  });
-  if (!createRes.ok) {
-    if (await isFarcasterRequired(createRes)) throw new Error(FARCASTER_REQUIRED_MESSAGE);
-    throw new Error((await createRes.json().catch(() => ({}))).error || 'Failed to create signer');
-  }
-  const { approval_url, signer_uuid } = await createRes.json() as {
-    approval_url: string; signer_uuid: string;
-  };
-
-  // Open approval in a new tab. The user approves in their Farcaster client,
-  // then we poll until the server-side status flips to 'approved'.
-  window.open(approval_url, '_blank', 'noopener');
-
-  const start = Date.now();
-  const TIMEOUT_MS = 120_000;
-  const POLL_MS = 3_000;
-  while (Date.now() - start < TIMEOUT_MS) {
-    await new Promise(r => setTimeout(r, POLL_MS));
-    const statusRes = await fetch(
-      `/api/farcaster/signer/status?signer_uuid=${encodeURIComponent(signer_uuid)}`
-    );
-    if (statusRes.ok) {
-      const data = await statusRes.json() as { status: string };
-      if (data.status === 'approved') return true;
-      if (data.status === 'revoked') return false;
-    }
-  }
-  return false;
+  if (!proceed) return;
+  const url = `${window.location.origin}/hypersnap`;
+  if (isMiniApp) await sdk.actions.openUrl(url);
+  else window.location.assign(url);
 }
 
 export const LikeButton: React.FC<LikeButtonProps> = ({
@@ -95,11 +67,10 @@ export const LikeButton: React.FC<LikeButtonProps> = ({
   onError,
   readOnly = false,
 }) => {
-  const { isAuthenticated, getAuthToken } = useAuth();
+  const { isAuthenticated, getAuthToken, isMiniApp } = useAuth();
   const [liked, setLiked] = useState(initialLiked);
   const [likeCount, setLikeCount] = useState(initialCount);
   const [isAnimating, setIsAnimating] = useState(false);
-  const [isBootstrappingSigner, setIsBootstrappingSigner] = useState(false);
 
   useEffect(() => {
     setLiked(initialLiked);
@@ -150,24 +121,15 @@ export const LikeButton: React.FC<LikeButtonProps> = ({
     };
 
     try {
-      let response = await sendLikeRequest(wasLiked);
+      const response = await sendLikeRequest(wasLiked);
 
-      // 403 needsSigner: walk the user through signer creation, then retry once.
+      // 403 needsSigner: no key to sign the reaction with yet.
       if (response.status === 403 && questionId) {
         const errorData = await response.clone().json().catch(() => ({}));
         if (errorData.needsSigner) {
-          setIsBootstrappingSigner(true);
-          try {
-            const approved = await bootstrapSignerInteractive(getAuthToken);
-            if (!approved) {
-              rollback();
-              onError?.('Signer not approved. Try liking again after approving.');
-              return;
-            }
-            response = await sendLikeRequest(wasLiked);
-          } finally {
-            setIsBootstrappingSigner(false);
-          }
+          rollback();
+          await offerSignerSetup(isMiniApp);
+          return;
         }
       }
 
@@ -201,9 +163,9 @@ export const LikeButton: React.FC<LikeButtonProps> = ({
   return (
     <div
       className={`like-button-container ${className} ${isAnimating ? 'like-animating' : ''}`}
-      onClick={isBootstrappingSigner ? undefined : handleLike}
-      title={isBootstrappingSigner ? 'Waiting for signer approval...' : (liked ? 'Unlike' : 'Like')}
-      style={{ cursor: isBootstrappingSigner ? 'wait' : 'pointer', opacity: isBootstrappingSigner ? 0.6 : 1 }}
+      onClick={handleLike}
+      title={liked ? 'Unlike' : 'Like'}
+      style={{ cursor: 'pointer' }}
     >
       <Heart
         size={size}

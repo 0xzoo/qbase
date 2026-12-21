@@ -2,8 +2,8 @@
  * HubReactionProvider — likes / recasts via the hub protocol.
  *
  * Signs ReactionAdd / ReactionRemove with the FID's Ed25519 key (see
- * hubSignerLookup) and submits to /v1/submitMessage on the configured hub
- * (Haatz today, our own Hypersnap node later). No Neynar.
+ * hubSignerLookup) and submits to /v1/submitMessage on qbase's Hypersnap
+ * node, failing over to the fallback nodes.
  */
 
 import { HypersnapService } from '../HypersnapService';

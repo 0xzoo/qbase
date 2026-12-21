@@ -1,7 +1,7 @@
 // values — live $QQ-balance gate.
 //
 // At result-page render time we resolve the user's verified Base addresses
-// via Neynar (primary + eth_addresses + custody fallback) and read the
+// from the node (primary + eth_addresses + custody fallback) and read the
 // balance for each from the $QQ ERC-20 on Base. Max balance across the
 // addresses is compared against the 4.42M threshold.
 //
@@ -11,7 +11,7 @@
 
 import { createPublicClient, erc20Abi, http, parseUnits, type Hex } from 'viem';
 import { base } from 'viem/chains';
-import { fetchNeynarUser, type NeynarUser } from '../NeynarUserService';
+import { initFarcasterData, type FarcasterUser } from '../farcaster';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Env = any;
@@ -45,7 +45,7 @@ const ZERO_GATE: QQGateState = {
   inspected: [],
 };
 
-function collectAddresses(user: NeynarUser): string[] {
+function collectAddresses(user: FarcasterUser): string[] {
   const list: string[] = [];
   const primary = user.verified_addresses?.primary?.eth_address;
   if (primary) list.push(primary);
@@ -74,13 +74,13 @@ function resolveRpcUrl(env: Env): string {
 export async function checkQQGate(env: Env, fid: number): Promise<QQGateState> {
   // fid 0: an account with no Farcaster fid has no verified address to read.
   if (!fid) return ZERO_GATE;
-  const neynar = await fetchNeynarUser(env, fid);
-  if (!neynar) {
-    console.warn(`[values gate] Neynar lookup failed for fid=${fid}`);
+  const profile = await initFarcasterData(env).getUser(fid).catch(() => null);
+  if (!profile) {
+    console.warn(`[values gate] profile lookup failed for fid=${fid}`);
     return ZERO_GATE;
   }
 
-  const addresses = collectAddresses(neynar);
+  const addresses = collectAddresses(profile);
   if (addresses.length === 0) {
     console.warn(`[values gate] fid=${fid} has no verified or custody addresses`);
     return ZERO_GATE;

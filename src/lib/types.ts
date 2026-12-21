@@ -1349,61 +1349,6 @@ export interface AnswerDisplay {
   //   url: (value: string) => string                          // Format URL for display
 }
 
-//// Neynar Signer Types ////
-
-/**
- * Represents a Neynar-managed signer for Farcaster actions
- * Signers allow apps to perform actions on behalf of users
- */
-export interface NeynarSigner {
-  /** Always 'signer' for Neynar signer objects */
-  object: 'signer';
-  /** Unique identifier for this signer */
-  signer_uuid: string;
-  /** Public key of the signer (Ed25519) */
-  public_key: string;
-  /** Current status of the signer */
-  status: 'pending_approval' | 'approved' | 'revoked';
-  /** URL for user to approve signer (only present when pending) */
-  signer_approval_url?: string;
-  /** Farcaster ID (FID) this signer is authorized for */
-  fid: number;
-  /** Permissions granted to this signer */
-  permissions?: string[];
-}
-
-/**
- * Response when creating or registering a signer
- */
-export interface SignerResponse {
-  signer_uuid: string;
-  public_key: string;
-  status: string;
-  signer_approval_url?: string;
-  fid?: number;
-}
-
-/**
- * Request to register a signed key with the Farcaster protocol
- */
-export interface RegisterSignedKeyRequest {
-  signer_uuid: string;
-  public_key: string;
-  app_fid: number;
-  deadline: number;
-  signature: string;
-}
-
-/**
- * Sign-In with Farcaster (SIWF) message structure
- */
-export interface SIWFMessage {
-  message: string;
-  signature: string;
-  nonce: string;
-  fid?: number;
-}
-
 // ---------------------------------------------------------------------------
 // Paid council (docs/specs/paid-council.md)
 // ---------------------------------------------------------------------------

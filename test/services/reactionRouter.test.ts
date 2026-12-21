@@ -1,16 +1,12 @@
 /**
  * ReactionRouter — likes / recasts through the first provider that has a
  * signer for the FID (Track C card C6). Fake providers pin the routing rules;
- * the hub provider runs against an injected fetch; the Neynar provider's
- * signer lookup runs against the pool's local D1 with a minimal
- * `user_signers` table (its REST calls are not exercised here).
+ * the hub provider runs against an injected fetch.
  */
 
-import { describe, it, expect, beforeAll } from 'vitest';
-import { env } from 'cloudflare:test';
+import { describe, it, expect } from 'vitest';
 import { ReactionRouter, initReactionRouter } from '../../worker/services/casting/ReactionRouter';
 import { HubReactionProvider } from '../../worker/services/casting/HubReactionProvider';
-import { NeynarReactionProvider } from '../../worker/services/casting/NeynarReactionProvider';
 import { hubSignerLookup } from '../../worker/services/casting/hubSignerLookup';
 import type { ReactionPayload, ReactionProvider, ReactionResult } from '../../worker/services/casting/ReactionProvider';
 
@@ -49,33 +45,33 @@ describe('hubSignerLookup', () => {
 describe('ReactionRouter', () => {
   it('uses the first provider that can react and skips the rest', async () => {
     const hub = fakeProvider('hub', { can: true });
-    const neynar = fakeProvider('neynar', { can: true });
-    const r = await new ReactionRouter([hub, neynar]).add(payload(1), {});
+    const second = fakeProvider('second', { can: true });
+    const r = await new ReactionRouter([hub, second]).add(payload(1), {});
     expect(r.provider).toBe('hub');
-    expect(neynar.calls).toEqual([]);
+    expect(second.calls).toEqual([]);
   });
 
   it('falls through when the first provider has no signer', async () => {
     const hub = fakeProvider('hub', { can: false });
-    const neynar = fakeProvider('neynar', { can: true });
-    const r = await new ReactionRouter([hub, neynar]).remove(payload(1), {});
-    expect(r.provider).toBe('neynar');
-    expect(neynar.calls).toEqual(['remove']);
+    const second = fakeProvider('second', { can: true });
+    const r = await new ReactionRouter([hub, second]).remove(payload(1), {});
+    expect(r.provider).toBe('second');
+    expect(second.calls).toEqual(['remove']);
   });
 
   it('falls through when the first provider throws', async () => {
     const hub = fakeProvider('hub', { can: true, fail: true });
-    const neynar = fakeProvider('neynar', { can: true });
-    const r = await new ReactionRouter([hub, neynar]).add(payload(1), {});
-    expect(r.provider).toBe('neynar');
+    const second = fakeProvider('second', { can: true });
+    const r = await new ReactionRouter([hub, second]).add(payload(1), {});
+    expect(r.provider).toBe('second');
   });
 
   it('throws a summary when every provider fails or cannot react', async () => {
     const hub = fakeProvider('hub', { can: false });
-    const neynar = fakeProvider('neynar', { can: true, fail: true });
-    const err = await new ReactionRouter([hub, neynar]).add(payload(1), {}).catch(e => e);
+    const second = fakeProvider('second', { can: true, fail: true });
+    const err = await new ReactionRouter([hub, second]).add(payload(1), {}).catch(e => e);
     expect(String(err.message)).toContain('hub: cannot react');
-    expect(String(err.message)).toContain('neynar: neynar down');
+    expect(String(err.message)).toContain('second: second down');
   });
 
   it('canReact is the OR over providers', async () => {
@@ -83,8 +79,8 @@ describe('ReactionRouter', () => {
     expect(await new ReactionRouter([fakeProvider('a', { can: false })]).canReact(1, {})).toBe(false);
   });
 
-  it('initReactionRouter orders hub before neynar and needs at least one', () => {
-    expect(initReactionRouter({ HUB_ENDPOINT: 'https://hub.test', NEYNAR_API_KEY: 'k' }).listProviders()).toEqual(['hub', 'neynar']);
+  it('initReactionRouter has the hub provider alone and needs a node', () => {
+    expect(initReactionRouter({ HUB_ENDPOINT: 'https://hub.test', NEYNAR_API_KEY: 'left-over' }).listProviders()).toEqual(['hub']);
     expect(initReactionRouter({ HYPERSNAP_ENDPOINT: 'https://hub.test' }).listProviders()).toEqual(['hub']);
     expect(() => initReactionRouter({})).toThrow(/No reaction providers/);
   });
@@ -109,32 +105,5 @@ describe('HubReactionProvider', () => {
     expect(calls).toEqual(['POST https://hub.test/v1/submitMessage', 'POST https://hub.test/v1/submitMessage']);
     const err = await p.add(payload(8), {}).catch(e => e);
     expect(String(err.message)).toContain('No hub signer for FID 8');
-  });
-});
-
-describe('NeynarReactionProvider.canReact (D1)', () => {
-  beforeAll(async () => {
-    await env.DB.prepare(
-      `CREATE TABLE IF NOT EXISTS user_signers (
-         id INTEGER PRIMARY KEY AUTOINCREMENT, fid INTEGER NOT NULL, signer_uuid TEXT NOT NULL UNIQUE,
-         public_key TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending_approval',
-         provider TEXT NOT NULL DEFAULT 'neynar',
-         created_at DATETIME DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP)`,
-    ).run();
-    await env.DB.prepare(
-      `INSERT OR IGNORE INTO user_signers (fid, signer_uuid, public_key, status, provider) VALUES
-         (100, 'uuid-100', '0xpk', 'approved', 'neynar'),
-         (101, 'uuid-101', '0xpk', 'pending_approval', 'neynar'),
-         (102, 'uuid-102', '0xpk', 'approved', 'hypersnap')`,
-    ).run();
-  });
-
-  it('is true only for an approved Neynar signer with an API key present', async () => {
-    const p = new NeynarReactionProvider();
-    const e = { DB: env.DB, NEYNAR_API_KEY: 'k' };
-    expect(await p.canReact(100, e)).toBe(true);
-    expect(await p.canReact(101, e)).toBe(false);
-    expect(await p.canReact(102, e)).toBe(false);
-    expect(await p.canReact(100, { DB: env.DB })).toBe(false);
   });
 });

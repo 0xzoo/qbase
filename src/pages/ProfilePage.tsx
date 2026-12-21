@@ -1,9 +1,8 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import Header from '../components/Header';
 import { useAuth } from '../context/AuthContext';
 import './ProfilePage.css';
-import type { NeynarUser } from '../services/NeynarService';
 import { apiClient } from '../lib/apiClient';
 import { FollowButton } from '../components/FollowButton';
 import { EditProfileModal } from '../components/ProfileEditor/EditProfileModal';
@@ -27,6 +26,17 @@ interface ProfileAnswer {
 
 const ALLOWLISTS_ENABLED = false;
 
+/** A Hypersnap profile as the worker returns it (worker/services/farcaster: FarcasterUser). */
+interface NetworkProfile {
+  fid: number | string;
+  username?: string;
+  display_name?: string;
+  pfp_url?: string;
+  profile?: { bio?: { text?: string } };
+  follower_count?: number;
+  following_count?: number;
+}
+
 /**
  * One shape for both sources: a qbase account by handle (any sign-in method,
  * Farcaster data only when a fid is linked), or a Farcaster user looked up by
@@ -39,7 +49,7 @@ interface ProfileView {
   pfpUrl: string | null;
   bio: string;
   fid: number | null;
-  farcaster: NeynarUser | null;
+  farcaster: NetworkProfile | null;
 }
 
 interface HandleProfileResponse {
@@ -50,15 +60,17 @@ interface HandleProfileResponse {
     pfp_url: string | null;
     bio: string | null;
     fid: number | null;
-    farcaster: NeynarUser | null;
+    farcaster: NetworkProfile | null;
   };
 }
 
-function viewFromFarcaster(user: NeynarUser): ProfileView {
+function viewFromFarcaster(user: NetworkProfile): ProfileView {
+  // An account with no fname has no username on the wire.
+  const handle = user.username || `fid:${user.fid}`;
   return {
     accountId: null,
-    handle: user.username,
-    displayName: user.display_name || user.username,
+    handle,
+    displayName: user.display_name || handle,
     pfpUrl: user.pfp_url || null,
     bio: user.profile?.bio?.text || '',
     fid: Number(user.fid) || null,
@@ -87,7 +99,7 @@ const ProfilePage: React.FC = () => {
       setError(null);
       try {
         // 1. The qbase account holding this handle; else a Farcaster user by
-        //    username (worker-side lookup keeps NEYNAR_API_KEY off the client).
+        //    username (looked up by the worker on its own node).
         let next: ProfileView | null = null;
         const handleRes = await apiClient.get(`/api/users/by-handle/${encodeURIComponent(username)}`);
         if (handleRes.ok) {
@@ -108,7 +120,7 @@ const ProfilePage: React.FC = () => {
             setView(null);
             return;
           }
-          const { user } = (await profileRes.json()) as { user: NeynarUser };
+          const { user } = (await profileRes.json()) as { user: NetworkProfile };
           if (user) next = viewFromFarcaster(user);
         }
         setView(next);
@@ -158,12 +170,6 @@ const ProfilePage: React.FC = () => {
     fetchProfile();
   }, [username]);
 
-  const _joinedDate = useMemo(() => {
-    // Neynar user doesn't strictly have "joinedAt" in the interface definition I saw, 
-    // but often it's in extra fields. We'll skip if not available or use a reliable source if found.
-    return "";
-  }, [view]);
-
   // "Is this me": the same account, or (a Farcaster-only view) the same fid.
   const isMe = !!view && (view.accountId !== null
     ? view.accountId === viewerAccountId
@@ -205,7 +211,6 @@ const ProfilePage: React.FC = () => {
                   view.fid && viewerFid ? (
                     <FollowButton
                       targetFid={view.fid}
-                      initialFollowing={view.farcaster?.viewer_context?.following || false}
                       size="md"
                       onError={(error) => console.error('Follow error:', error)}
                     />
@@ -229,22 +234,11 @@ const ProfilePage: React.FC = () => {
                 <h1 className="text-xl font-bold text-gray-900 dark:text-white leading-tight">
                   {view.displayName}
                 </h1>
-                {view.farcaster?.power_badge && (
-                  <svg className="w-5 h-5 text-purple-500" viewBox="0 0 20 20" fill="currentColor">
-                    <path d="M10 18l-1.45-1.32C5.4 13.63 2 10.69 2 7.5 2 5.5 3.5 4 5.5 4c1.54 0 3.04.99 3.57 2.36h1.87C11.46 4.99 12.96 4 14.5 4c2 0 3.5 1.5 3.5 3.5 0 3.19-3.4 6.13-6.55 9.18L10 18z"/>
-                  </svg>
-                )}
               </div>
               <div className="flex items-center gap-2 mt-1 flex-wrap">
                 <span className="text-[15px] text-gray-500 dark:text-gray-400">@{view.handle}</span>
                 {view.farcaster && view.farcaster.username !== view.handle && (
                   <span className="text-[13px] text-gray-400 dark:text-gray-500">· @{view.farcaster.username} on Farcaster</span>
-                )}
-                {/* Follows You Badge */}
-                {view.farcaster?.viewer_context?.following && (
-                  <span className="px-2 py-0.5 bg-[#E8E8E8] dark:bg-[#2A2A2A] text-gray-600 dark:text-gray-400 rounded text-xs font-medium">
-                    Follows you
-                  </span>
                 )}
               </div>
             </div>

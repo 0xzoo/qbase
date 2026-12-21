@@ -45,7 +45,7 @@ import {
 } from '../services/apperception/completion';
 import { completionSummary } from './quiz-completions';
 import { renderShapePng } from '../services/apperception/shapeImage';
-import { getCachedNeynarUser } from '../services/NeynarUserService';
+import { initFarcasterData } from '../services/farcaster';
 import { requireFlexibleAuth } from '../middleware/auth';
 import {
   DIM_NARRATIVES_VERSION,
@@ -132,15 +132,17 @@ export async function handleApperceptionApi(
 
       const result = freeTierResult(session.answers);
 
-      // Personalize the badge with the taker's @username (KV-cached Neynar
-      // lookup). Best-effort: a miss just renders the bare badge.
-      const neynarUser = session.fid ? await getCachedNeynarUser(env, session.fid) : null;
+      // Personalize the badge with the taker's @username. Best-effort: a
+      // miss just renders the bare badge.
+      const taker = session.fid
+        ? await initFarcasterData(env).getUser(session.fid).catch(() => null)
+        : null;
 
       let pngBytes: Uint8Array;
       try {
         pngBytes = await renderShapePng(env, result.scores, {
           badge: result.style.style,
-          user: neynarUser?.username,
+          user: taker?.username,
         });
       } catch (e) {
         console.error('[apperception shape] render failed:', e);

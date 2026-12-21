@@ -2,9 +2,8 @@
  * FarCaster API Routes
  * 
  * Handles:
- * - POST /api/farcaster/cast - Publish a cast (bot via Neynar/Hypersnap, user via Neynar)
- * - GET  /api/farcaster/signer/status - Poll signer approval status
- * - GET  /api/farcaster/signer/list - List user's signers
+ * - POST /api/farcaster/cast - Publish a cast on Hypersnap (a bot's key, or the person's own signer)
+ * - GET  /api/farcaster/signer/list - The person's Hypersnap signers (set up at /hypersnap)
  * - GET /api/user/:fid/avatar - Get user avatar from KV cache
  * - GET /api/channels/search - Search FarCaster channels
  * - GET /api/farcaster/conversation/:castHash - Fetch cast conversation/replies
@@ -14,10 +13,9 @@
 
 import { isAccountId, farcasterFidOf } from '../services/accounts/AccountService';
 import { RateLimitService } from '../services/RateLimitService';
-import { getCachedNeynarUser } from '../services/NeynarUserService';
-import { initFarcasterData, initLoginProvider } from '../services/farcaster';
+import { accountStanding, standingRefusal } from '../services/StandingService';
+import { initFarcasterData } from '../services/farcaster';
 import { isSnapEligible } from '../services/farcasterShared';
-// NeynarSignerService is now used via CastRouter — no direct import needed here
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Env = any;
@@ -76,8 +74,8 @@ export async function handleFarcasterRoutes(request: Request, env: Env): Promise
       // Resolve the casting FID — bot or authenticated user. Every path needs a
       // signed-in requester: a bot cast is qbase speaking, so it must be
       // attributable to (and rate-limited per) the person who asked for it.
-      // Any account may ask @polls to announce a wave; @4n0n (whose gates are
-      // a Neynar score) and a user's own cast need the linked Farcaster fid.
+      // Any account may ask @polls to announce a wave; @4n0n (gated on the
+      // account's standing) and a user's own cast need the linked fid.
       const { requireFlexibleAuth } = await import('../middleware/auth');
       const auth = await requireFlexibleAuth(request, env);
       if (!auth.authenticated || auth.userKey === undefined) {
@@ -132,18 +130,16 @@ export async function handleFarcasterRoutes(request: Request, env: Env): Promise
         casterFid = requesterFid;
       }
 
-      // ── Anon cast gates: Neynar score + daily rate limit ──
+      // ── Anon cast gates: account standing + daily rate limit ──
       if (useAnonBot && !usePollsBot) {
-        const ANON_SCORE_THRESHOLD = 0.6;
         const ANON_DAILY_LIMIT = 3;
 
-        // 1. Neynar score check (cached in KV for 24h)
-        const neynarUser = await getCachedNeynarUser(env, requesterFid);
-        const score = neynarUser?.score ?? 0;
-        if (score < ANON_SCORE_THRESHOLD) {
+        // 1. Standing (World ID, or a pre-fork account with a follower floor)
+        const standing = await accountStanding(env, requesterFid);
+        if (!standing.ok) {
           return Response.json(
-            { error: 'Account score too low for anonymous posting. Try posting with your identity.' },
-            { status: 403 }
+            { error: standingRefusal(standing), code: 'standing', reason: standing.reason },
+            { status: standing.reason === 'unknown' ? 503 : 403 }
           );
         }
 
@@ -160,7 +156,7 @@ export async function handleFarcasterRoutes(request: Request, env: Env): Promise
         }
       }
 
-      // Cast via the pluggable provider router (Snapchain → Neynar → Hypersnap)
+      // Cast through the provider router (Hypersnap: the bot's key, or the person's signer)
       const { initCastRouter } = await import('../services/casting');
       const router = initCastRouter(env);
       const result = await router.publish({
@@ -221,229 +217,10 @@ export async function handleFarcasterRoutes(request: Request, env: Env): Promise
     }
   }
 
-  // POST /api/farcaster/signer/create - Create a new Neynar signer for the authenticated user
-  // Returns signer_uuid and approval_url for the user to approve via Farcaster client
-  if (pathname === "/api/farcaster/signer/create" && request.method === "POST") {
-    const { requireFlexibleAuth } = await import('../middleware/auth');
-    const auth = await requireFlexibleAuth(request, env);
-    if (!auth.authenticated || !auth.fid) {
-      return farcasterAuthError(auth, 'Authentication required');
-    }
-
-    try {
-      const { createNeynarSignerService } = await import('../services/NeynarSignerService');
-      const { SignerService } = await import('../services/SignerService');
-      const neynarService = createNeynarSignerService(env);
-
-      // Create signer via Neynar
-      const { signer_uuid, public_key, signer_approval_url } = await neynarService.createSigner();
-
-      // Save to D1 with provider='neynar'
-      await SignerService.saveSigner(env, auth.fid, signer_uuid, public_key, 'pending_approval', 'neynar');
-
-      console.log(`[Signer] Created Neynar signer for FID ${auth.fid}: ${signer_uuid}`);
-
-      return Response.json({
-        signer_uuid,
-        public_key,
-        status: 'pending_approval',
-        approval_url: signer_approval_url,
-      });
-    } catch (error: any) {
-      console.error('[Signer] Error creating signer:', error);
-      return Response.json(
-        { error: 'Failed to create signer', detail: error.message },
-        { status: 500 }
-      );
-    }
-  }
-
-  // GET /api/farcaster/signer/status - Poll signer approval status
-  // Query: signer_uuid
-  // Updates D1 when signer moves to 'approved' state.
-  if (pathname === "/api/farcaster/signer/status" && request.method === "GET") {
-    const signerUuid = url.searchParams.get('signer_uuid');
-    if (!signerUuid) {
-      return Response.json({ error: 'signer_uuid query param required' }, { status: 400 });
-    }
-
-    try {
-      const { createNeynarSignerService } = await import('../services/NeynarSignerService');
-      const neynarService = createNeynarSignerService(env);
-      const result = await neynarService.lookupSigner(signerUuid);
-
-      // Update D1 status if it changed
-      if (result.status === 'approved') {
-        await env.DB.prepare(
-          "UPDATE user_signers SET status = 'approved', fid = COALESCE(?, fid), updated_at = CURRENT_TIMESTAMP WHERE signer_uuid = ?"
-        ).bind(result.fid ?? null, signerUuid).run();
-      } else if (result.status === 'revoked') {
-        await env.DB.prepare(
-          "UPDATE user_signers SET status = 'revoked', updated_at = CURRENT_TIMESTAMP WHERE signer_uuid = ?"
-        ).bind(signerUuid).run();
-      }
-
-      return Response.json(result);
-    } catch (error: any) {
-      console.error('[Signer] Error looking up signer:', error);
-      return Response.json(
-        { error: 'Failed to look up signer', detail: error.message },
-        { status: 500 }
-      );
-    }
-  }
-
-  // GET /api/farcaster/signer/auth-url - Fetch Neynar authorization URL for redirect flow
-  if (pathname === "/api/farcaster/signer/auth-url" && request.method === "GET") {
-    const login = initLoginProvider(env);
-    if (!login.clientConfig().client_id) {
-      return Response.json({ error: 'NEYNAR_CLIENT_ID not configured' }, { status: 500 });
-    }
-    try {
-      const redirectUri = `https://${env.HOSTNAME || 'qbase.tech'}/connect`;
-      const authorization_url = await login.getAuthorizationUrl(redirectUri);
-      return Response.json({ authorization_url });
-    } catch (error: any) {
-      console.error('[Signer] Failed to fetch auth URL:', error?.message ?? error);
-      return Response.json({ error: 'Failed to fetch authorization URL' }, { status: 502 });
-    }
-  }
-
-  // GET /api/farcaster/signer/siwn-config - Return the login provider's client id
-  if (pathname === "/api/farcaster/signer/siwn-config" && request.method === "GET") {
-    return Response.json(initLoginProvider(env).clientConfig());
-  }
-
-  // POST /api/farcaster/signer/save - Save a signer_uuid from SIWN callback
-  // Body: { signer_uuid, fid }
-  if (pathname === "/api/farcaster/signer/save" && request.method === "POST") {
-    const { requireFlexibleAuth } = await import('../middleware/auth');
-    const auth = await requireFlexibleAuth(request, env);
-    if (!auth.authenticated || !auth.fid) {
-      return farcasterAuthError(auth, 'Authentication required');
-    }
-
-    try {
-      const body = await request.json() as { signer_uuid?: string; fid?: number };
-      if (!body.signer_uuid) {
-        return Response.json({ error: 'signer_uuid required' }, { status: 400 });
-      }
-
-      // A Hypersnap signer row ('hs:<key>') is written only by the gasless
-      // KEY_ADD flow; saving it here would relabel it as a Neynar signer.
-      if (body.signer_uuid.startsWith('hs:')) {
-        return Response.json({ error: 'not_a_neynar_signer' }, { status: 400 });
-      }
-
-      const { SignerService } = await import('../services/SignerService');
-      // SECURITY: the signer row is bound to the AUTHENTICATED fid. body.fid may only
-      // be used as a cross-check — it was previously written straight into
-      // user_signers.fid, so any signed-in caller could re-point a signer row
-      // (including one belonging to someone else) at an arbitrary FID.
-      if (body.fid && Number(body.fid) !== Number(auth.fid)) {
-        console.warn(`[Signer/Save] FID mismatch — body=${body.fid} auth=${auth.fid} signer=${body.signer_uuid}`);
-        return Response.json({ error: 'fid_mismatch' }, { status: 403 });
-      }
-
-      await SignerService.saveSigner(env, auth.fid, body.signer_uuid, '', 'approved', 'neynar');
-
-      // A signer created while still pending can already sit under a different fid;
-      // rebind it to the authenticated fid — never to a caller-supplied one.
-      await env.DB.prepare(
-        "UPDATE user_signers SET fid = ? WHERE signer_uuid = ? AND fid != ?"
-      ).bind(auth.fid, body.signer_uuid, auth.fid).run();
-
-      console.log(`[Signer] Saved SIWN signer for FID ${auth.fid}: ${body.signer_uuid}`);
-      return Response.json({ success: true });
-    } catch (error: any) {
-      console.error('[Signer] Error saving signer:', error);
-      return Response.json({ error: 'Failed to save signer', detail: error.message }, { status: 500 });
-    }
-  }
-
-  // POST /api/farcaster/signer/connect — SIWN signer connection + auth (no prior auth required).
-  // For users arriving at /connect without an existing qbase session.
-  //
-  // SECURITY: this endpoint mints a session token, so the FID must NOT be taken from the
-  // request body. A caller could otherwise POST any {signer_uuid, fid} pair and obtain a
-  // session as an arbitrary FID (account takeover). We verify the signer against Neynar and
-  // derive the FID from the approved signer's on-chain owner; body.fid is accepted only as a
-  // cross-check and must match. (A freshly-approved signer can briefly lag in Neynar's API —
-  // the reason this lookup was previously skipped — so we retry a few times before failing.)
-  if (pathname === "/api/farcaster/signer/connect" && request.method === "POST") {
-    try {
-      const body = await request.json() as { signer_uuid?: string; fid?: number };
-      if (!body.signer_uuid) {
-        return Response.json({ error: 'signer_uuid required' }, { status: 400 });
-      }
-
-      const { createNeynarSignerService } = await import('../services/NeynarSignerService');
-      const neynarService = createNeynarSignerService(env);
-
-      let verifiedFid: number | undefined;
-      const MAX_ATTEMPTS = 4;
-      for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-        const result = await neynarService.lookupSigner(body.signer_uuid);
-        if (result.status === 'approved' && result.fid) {
-          verifiedFid = result.fid;
-          break;
-        }
-        if (result.status === 'revoked') {
-          return Response.json({ error: 'Signer revoked' }, { status: 403 });
-        }
-        // 'generated' | 'pending_approval' — wait for Neynar to settle, then retry.
-        if (attempt < MAX_ATTEMPTS - 1) {
-          await new Promise((r) => setTimeout(r, 250 * (attempt + 1)));
-        }
-      }
-
-      if (!verifiedFid) {
-        // Signer exists but isn't approved yet (or is unknown). Tell the client to retry
-        // rather than minting an unverified session.
-        return Response.json(
-          { error: 'Signer not yet approved', retryable: true },
-          { status: 425 }
-        );
-      }
-
-      // Reject a client-supplied FID that disagrees with the verified signer owner.
-      if (body.fid && body.fid !== verifiedFid) {
-        console.warn(`[Signer/Connect] FID mismatch — body=${body.fid} verified=${verifiedFid} signer=${body.signer_uuid}`);
-        return Response.json({ error: 'FID does not match signer owner' }, { status: 403 });
-      }
-
-      const fid = verifiedFid;
-
-      // Save the signer (now verified against Neynar).
-      const { SignerService } = await import('../services/SignerService');
-      await SignerService.saveSigner(env, fid, body.signer_uuid, '', 'approved', 'neynar');
-
-      // Ensure user exists in DB with profile data from Neynar (pfp, username, display_name).
-      // Without this, a user who signs in via /connect for the first time (without having
-      // hit ensureUserExists via queries/follows) will have no user record and GET /api/users/me
-      // returns 404, causing the client to fall back to a generic pfp and FID-based username.
-      const { ensureUserExists } = await import('../middleware/userAutoCreate');
-      await ensureUserExists(env, fid);
-
-      // Issue a session token (same format as passkey/web sessions)
-      const token = crypto.randomUUID();
-      const sessionData = {
-        fid,
-        expiresAt: Date.now() + 7 * 24 * 60 * 60 * 1000, // 7 days
-      };
-      await env.KV_USER_PROFILES.put(`session:${token}`, JSON.stringify(sessionData), {
-        expirationTtl: 7 * 24 * 60 * 60,
-      });
-
-      console.log(`[Signer/Connect] Created session for verified FID ${fid}, signer ${body.signer_uuid}`);
-      return Response.json({ success: true, token, fid });
-    } catch (error: any) {
-      console.error('[Signer/Connect] Error:', error);
-      return Response.json({ error: 'Failed to connect signer', detail: error.message }, { status: 500 });
-    }
-  }
-
-  // GET /api/farcaster/signer/list - List user's signers
+  // GET /api/farcaster/signer/list - The person's signers on Hypersnap: keys
+  // they authorised at /hypersnap with a gasless KEY_ADD. Rows left by the
+  // retired third-party signer service are not signers qbase can use and are
+  // not listed. The node's own view of the key is GET /api/hypersnap/signer.
   if (pathname === "/api/farcaster/signer/list" && request.method === "GET") {
     const { requireFlexibleAuth } = await import('../middleware/auth');
     const auth = await requireFlexibleAuth(request, env);
@@ -452,7 +229,7 @@ export async function handleFarcasterRoutes(request: Request, env: Env): Promise
     }
 
     const signers = await env.DB.prepare(
-      "SELECT signer_uuid, public_key, status, created_at, updated_at FROM user_signers WHERE fid = ? ORDER BY created_at DESC"
+      "SELECT signer_uuid, public_key, status, created_at, updated_at FROM user_signers WHERE fid = ? AND provider = 'hypersnap' ORDER BY created_at DESC"
     ).bind(auth.fid).all();
 
     return Response.json({ signers: signers.results ?? [] });

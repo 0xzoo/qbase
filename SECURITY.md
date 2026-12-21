@@ -80,8 +80,11 @@ revision, not a discovery.
 - **Secrets are never committed.** `.dev.vars` is gitignored, `.dev.vars.example`
   is a names-only template, and every production value is bound with
   `wrangler secret put`. Config files carry bindings, never values.
-- **Signer registration derives the FID from Neynar's verified signer owner** and
-  rejects a caller-supplied FID; a mismatched FID is a 403, not a rebind.
+- **A signer is bound to the signed-in account.** The worker stores a signing key
+  only with signatures that recover to that account's custody address as its
+  Hypersnap node reports it; a caller-supplied FID is never trusted. Keys are
+  generated in the worker, sealed at rest, and no third-party signer service
+  holds one.
 - **An anonymous row and its attribution are written in one D1 batch**, so an
   anonymous answer is never left without its sealed owner, and an Anon quiz row is
   unlinked from its completion (the completion names the person) until it leaves
@@ -101,5 +104,5 @@ revision, not a discovery.
 
 - The `$QQ` token and escrow contracts are not in this repository and are not
   covered here.
-- Registered third-party services (Cloudflare, Neynar, Quilibrium, OpenRouter) are
+- Registered third-party services (Cloudflare, Quilibrium, OpenRouter) are
   trusted for the data they necessarily handle.

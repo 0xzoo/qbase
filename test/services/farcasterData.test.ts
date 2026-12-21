@@ -1,26 +1,25 @@
 /**
- * farcaster/ — data providers + router (Track C1 / C1b).
+ * farcaster/ — data providers + router.
  *
- * Providers take an injected fetch, so every test runs against canned wire
- * payloads: the Neynar-compatible REST shapes (Neynar and Hypersnap/Haatz)
- * and the hub's message envelopes. The router tests pin the fill-in-order
- * semantics (later providers answer only the FIDs earlier ones missed),
- * `need` enrichment of provider-only fields, the address→FID union, and
- * capability skipping.
+ * Both providers read a Hypersnap node: its `/v2/farcaster` REST API and its
+ * bare `/v1` hub API. They take an injected fetch, so every test runs against
+ * canned wire payloads. The router tests pin the fill-in-order semantics
+ * (later providers answer only the FIDs earlier ones missed), the address→FID
+ * union, and capability skipping.
  *
  * Eagerly-rejected promises are consumed with `.catch(e => e)` rather than
  * `expect(...).rejects`: the workers pool flags the latter as unhandled.
  */
 
 import { describe, it, expect } from 'vitest';
-import { HYPERSNAP_LACKS, NEYNAR_BASE, NeynarDataProvider, NeynarError } from '../../worker/services/farcaster/NeynarDataProvider';
+import { HypersnapApiError, HypersnapDataProvider } from '../../worker/services/farcaster/HypersnapDataProvider';
 import { HubDataProvider } from '../../worker/services/farcaster/HubDataProvider';
 import { DEFAULT_PROVIDER_ORDER, FarcasterDataRouter, initFarcasterData } from '../../worker/services/farcaster/FarcasterDataRouter';
 import {
   NoProviderError,
   type FarcasterDataProvider,
   type FarcasterUser,
-  type ProviderOnlyField,
+  type Relationship,
 } from '../../worker/services/farcaster/FarcasterDataProvider';
 
 type Route = (url: URL, init?: RequestInit) => Response | Promise<Response>;
@@ -43,53 +42,73 @@ function fakeFetch(routes: Array<[string, Route]>) {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
-const neynarUser = (fid: number, extra: Record<string, unknown> = {}) => ({
-  object: 'user', fid, username: `u${fid}`, display_name: `User ${fid}`, pfp_url: `https://pfp/${fid}`,
-  custody_address: '0x' + fid.toString(16).padStart(40, '0'), profile: { bio: { text: `bio ${fid}` } },
-  follower_count: fid * 10, following_count: fid, verified_addresses: { eth_addresses: [`0xeth${fid}`], primary: { eth_address: `0xeth${fid}` } },
-  score: 0.5, ...extra,
-});
+const NODE = 'https://node.example';
+const BASE = `${NODE}/v2/farcaster`;
 
-/** Haatz never returns the proprietary fields. */
-const hypersnapUser = (fid: number) => {
-  const { score: _s, ...u } = neynarUser(fid); // eslint-disable-line @typescript-eslint/no-unused-vars
-  return u;
-};
+/** A user as the node's /v2 API returns it. `extra` adds fields the worker must not copy. */
+const wireUser = (fid: number, extra: Record<string, unknown> = {}) => ({
+  object: 'user', fid, username: `u${fid}`, display_name: `User ${fid}`, pfp_url: `https://pfp/${fid}`,
+  custody_address: '0x' + fid.toString(16).padStart(40, '0'), registered_at: '2024-03-01T00:00:00.000Z',
+  profile: { bio: { text: `bio ${fid}` } },
+  follower_count: fid * 10, following_count: fid, verified_addresses: { eth_addresses: [`0xeth${fid}`], primary: { eth_address: `0xeth${fid}` } },
+  ...extra,
+});
 
 const hubUserData = (fid: number, fields: Record<string, string>) => ({
   messages: Object.entries(fields).map(([type, value]) => ({ data: { type: 'MESSAGE_TYPE_USER_DATA_ADD', fid, userDataBody: { type, value } } })),
 });
 
-describe('NeynarDataProvider (Neynar)', () => {
-  it('getUsers batches at 100 FIDs, forwards viewer_fid, sends the key, and maps the wire shape', async () => {
+describe('HypersnapDataProvider', () => {
+  it('getUsers batches at 100 FIDs, sends no key, and maps the wire shape', async () => {
     const { impl, calls } = fakeFetch([
-      ['/user/bulk?', (url) => {
-        const fids = url.searchParams.get('fids')!.split(',').map(Number);
-        return json({ users: fids.map(f => neynarUser(f, { viewer_context: { following: true, followed_by: false }, pro: { status: 'subscribed', expires_at: '2027-01-01' }, power_badge: true })) });
-      }],
+      ['/user/bulk?', (url) => json({ users: url.searchParams.get('fids')!.split(',').map(f => wireUser(Number(f))) })],
     ]);
-    const p = new NeynarDataProvider({ apiKey: 'k', fetchImpl: impl });
-    const fids = Array.from({ length: 150 }, (_, i) => i + 1);
-    const users = await p.getUsers(fids, { viewerFid: 999 });
+    const p = new HypersnapDataProvider({ baseUrl: `${BASE}/`, fetchImpl: impl });
+    const users = await p.getUsers(Array.from({ length: 150 }, (_, i) => i + 1));
 
     expect(calls).toHaveLength(2);
-    expect(calls[0].url.href.startsWith(NEYNAR_BASE)).toBe(true);
-    expect(calls[0].headers['x-api-key']).toBe('k');
+    expect(calls[0].url.href.startsWith(`${BASE}/user/bulk?fids=`)).toBe(true);
+    expect(calls[0].headers['x-api-key']).toBeUndefined();
     expect(calls[0].url.searchParams.get('fids')!.split(',')).toHaveLength(100);
     expect(calls[1].url.searchParams.get('fids')!.split(',')).toHaveLength(50);
-    expect(calls[0].url.searchParams.get('viewer_fid')).toBe('999');
+    expect(calls[0].url.searchParams.get('viewer_fid')).toBeNull();
     expect(users).toHaveLength(150);
-    expect(users.find(x => x.fid === 7)).toMatchObject({
-      fid: 7, username: 'u7', display_name: 'User 7', pfp_url: 'https://pfp/7', score: 0.5, provider: 'neynar', power_badge: true,
-      pro: { status: 'subscribed' }, viewer_context: { following: true, followed_by: false },
-      profile: { bio: { text: 'bio 7' } }, verified_addresses: { primary: { eth_address: '0xeth7' } },
+    expect(users.find(x => x.fid === 7)).toEqual({
+      fid: 7, provider: 'hypersnap', username: 'u7', display_name: 'User 7', pfp_url: 'https://pfp/7',
+      custody_address: '0x' + '7'.padStart(40, '0'), registered_at: '2024-03-01T00:00:00.000Z',
+      profile: { bio: { text: 'bio 7' } }, follower_count: 70, following_count: 7,
+      verified_addresses: { eth_addresses: ['0xeth7'], primary: { eth_address: '0xeth7' } },
     });
-    expect(p.lacks).toBeUndefined();
+  });
+
+  it('copies nothing the node does not own: no score, badge, subscription or viewer context', async () => {
+    const { impl } = fakeFetch([['/user/bulk?', () => json({ users: [wireUser(3, {
+      score: 0.99, experimental: { neynar_user_score: 0.99 }, power_badge: true,
+      pro: { status: 'subscribed' }, viewer_context: { following: true, followed_by: true },
+    })] })]]);
+    const [u] = await new HypersnapDataProvider({ baseUrl: BASE, fetchImpl: impl }).getUsers([3]);
+    expect(Object.keys(u).sort()).toEqual([
+      'custody_address', 'display_name', 'fid', 'follower_count', 'following_count', 'pfp_url',
+      'profile', 'provider', 'registered_at', 'username', 'verified_addresses',
+    ]);
+  });
+
+  it('drops the hollow record the node returns for a FID it has never seen; keeps a native account', async () => {
+    // Shapes measured on hs1 0.17.23, 2026-12-21: 3400000 is past the last FID
+    // the network took from Optimism; 4294967296 is the first native account.
+    const { impl } = fakeFetch([['/user/bulk', () => json({ users: [
+      { object: 'user', fid: 3400000, username: 'fid:3400000', custody_address: '', registered_at: '', profile: { bio: { text: '' } }, follower_count: 0, following_count: 0 },
+      { object: 'user', fid: '4294967296', username: 'fid:4294967296', custody_address: '0x7f512e5395010964a57e1fcbe1dfe5a92e5cd91b', registered_at: '2026-11-14T11:52:24.000Z', follower_count: 12, following_count: 3 },
+    ] })]]);
+    const users = await new HypersnapDataProvider({ baseUrl: BASE, fetchImpl: impl }).getUsers([3400000, 4294967296]);
+    expect(users.map(u => u.fid)).toEqual([4294967296]);
+    expect(users[0].username).toBeUndefined();
+    expect(users[0].follower_count).toBe(12);
   });
 
   it('dedupes and ignores invalid FIDs', async () => {
-    const { impl, calls } = fakeFetch([['/user/bulk?', (url) => json({ users: url.searchParams.get('fids')!.split(',').map(f => neynarUser(Number(f))) })]]);
-    const p = new NeynarDataProvider({ apiKey: 'secret', fetchImpl: impl });
+    const { impl, calls } = fakeFetch([['/user/bulk?', (url) => json({ users: url.searchParams.get('fids')!.split(',').map(f => wireUser(Number(f))) })]]);
+    const p = new HypersnapDataProvider({ baseUrl: BASE, fetchImpl: impl });
     expect((await p.getUsers([3, 3, 0, -1, 4.5, 5])).map(u => u.fid)).toEqual([3, 5]);
     expect(calls).toHaveLength(1);
   });
@@ -103,7 +122,7 @@ describe('NeynarDataProvider (Neynar)', () => {
         return json(out);
       }],
     ]);
-    const p = new NeynarDataProvider({ apiKey: 'k', fetchImpl: impl });
+    const p = new HypersnapDataProvider({ baseUrl: BASE, fetchImpl: impl });
     const addrs = Array.from({ length: 351 }, (_, i) => '0xABC' + i.toString().padStart(37, '0'));
     const fids = await p.getFidsByAddresses([...addrs, addrs[0].toLowerCase()]);
     expect(calls).toHaveLength(2);
@@ -112,15 +131,17 @@ describe('NeynarDataProvider (Neynar)', () => {
     expect(fids).toEqual([996, 997, 998, 999, 1000]);
   });
 
-  it('getUserByUsername maps 404 to null and other errors to NeynarError', async () => {
+  it('getUserByUsername maps 404 to null and other errors to HypersnapApiError', async () => {
     const { impl } = fakeFetch([
       ['username=ghost', () => json({ code: 'NotFound' }, 404)],
       ['username=boom', () => new Response('nope', { status: 500 })],
-      ['/user/by_username?', () => json({ user: neynarUser(42) })],
+      ['/user/by_username?', () => json({ user: wireUser(42) })],
     ]);
-    const p = new NeynarDataProvider({ apiKey: 'k', fetchImpl: impl });
+    const p = new HypersnapDataProvider({ baseUrl: BASE, fetchImpl: impl });
     expect(await p.getUserByUsername('ghost')).toBeNull();
-    expect(await p.getUserByUsername('boom').catch(e => e)).toBeInstanceOf(NeynarError);
+    const err = await p.getUserByUsername('boom').catch(e => e);
+    expect(err).toBeInstanceOf(HypersnapApiError);
+    expect(err.status).toBe(500);
     expect((await p.getUserByUsername('dwr'))?.fid).toBe(42);
   });
 
@@ -129,28 +150,16 @@ describe('NeynarDataProvider (Neynar)', () => {
       ['/channel/search?', () => json({ channels: [{ id: 'q', url: 'https://c/q', name: 'q' }] })],
       ['/user/best_friends?', () => json({ users: [{ fid: 1 }, { fid: 2 }] })],
     ]);
-    const p = new NeynarDataProvider({ apiKey: 'k', fetchImpl: impl });
+    const p = new HypersnapDataProvider({ baseUrl: BASE, fetchImpl: impl });
     expect(await p.searchChannels('q', 500)).toEqual([{ id: 'q', url: 'https://c/q', name: 'q' }]);
     expect(calls[0].url.searchParams.get('limit')).toBe('20');
     expect(await p.getBestFriends(9, 500)).toEqual([1, 2]);
     expect(calls[1].url.searchParams.get('limit')).toBe('50');
   });
 
-  it('refuses api.neynar.com without a key', () => {
-    expect(() => new NeynarDataProvider({})).toThrow(/apiKey is required/);
-  });
-});
-
-describe('NeynarDataProvider (Hypersnap / Haatz mode)', () => {
-  it('hits the hub base URL keyless, stamps provider=hypersnap, declares what it lacks', async () => {
-    const { impl, calls } = fakeFetch([['/v2/farcaster/user/bulk?', () => json({ users: [hypersnapUser(3)] })]]);
-    const p = new NeynarDataProvider({ name: 'hypersnap', baseUrl: 'https://haatz.example/v2/farcaster/', lacks: HYPERSNAP_LACKS, fetchImpl: impl });
-    const [u] = await p.getUsers([3]);
-    expect(calls[0].url.href).toBe('https://haatz.example/v2/farcaster/user/bulk?fids=3');
-    expect(calls[0].headers['x-api-key']).toBeUndefined();
-    expect(u).toMatchObject({ fid: 3, provider: 'hypersnap', username: 'u3', follower_count: 30 });
-    expect(u.score).toBeUndefined();
-    expect(p.lacks?.has('pro')).toBe(true);
+  it('needs a base URL and reads follow edges from nowhere (the hub provider does)', () => {
+    expect(() => new HypersnapDataProvider({ baseUrl: '' })).toThrow(/baseUrl is required/);
+    expect((new HypersnapDataProvider({ baseUrl: BASE }) as FarcasterDataProvider).getRelationship).toBeUndefined();
   });
 });
 
@@ -173,7 +182,6 @@ describe('HubDataProvider', () => {
       profile: { bio: { text: 'Interested in technology' } },
       verified_addresses: { primary: { eth_address: '0x6Ce0' }, eth_addresses: ['0x187c'], sol_addresses: ['ExAqci'] },
     });
-    expect(u.score).toBeUndefined();
   });
 
   it('omits FIDs the hub does not know and surfaces 5xx as errors', async () => {
@@ -204,14 +212,12 @@ describe('HubDataProvider', () => {
 /** Minimal in-memory provider for router tests. */
 function stubProvider(name: string, users: Record<number, Partial<FarcasterUser>>, opts: {
   throws?: boolean;
-  lacks?: ProviderOnlyField[];
   caps?: Partial<Pick<FarcasterDataProvider, 'getFidsByAddresses' | 'searchChannels' | 'getBestFriends' | 'getUserByUsername'>>;
 } = {}): FarcasterDataProvider & { calls: number[][] } {
   const calls: number[][] = [];
   return {
     name,
     calls,
-    lacks: opts.lacks ? new Set(opts.lacks) : undefined,
     async getUsers(fids) {
       calls.push([...fids]);
       if (opts.throws) throw new Error(`${name} down`);
@@ -221,75 +227,56 @@ function stubProvider(name: string, users: Record<number, Partial<FarcasterUser>
   };
 }
 
-const LACKS: ProviderOnlyField[] = ['score', 'pro', 'power_badge', 'viewer_context'];
-
 describe('FarcasterDataRouter', () => {
   it('later providers fill only the FIDs earlier ones missed', async () => {
-    const neynar = stubProvider('neynar', { 1: { username: 'a', score: 0.9 }, 2: { username: 'b' } });
+    const hypersnap = stubProvider('hypersnap', { 1: { username: 'a', follower_count: 9 }, 2: { username: 'b' } });
     const hub = stubProvider('hub', { 2: { username: 'b-hub' }, 3: { username: 'c' } });
-    const r = new FarcasterDataRouter([neynar, hub]);
+    const r = new FarcasterDataRouter([hypersnap, hub]);
     const users = await r.getUsers([1, 2, 3, 4]);
-    expect(users.map(u => [u.fid, u.provider])).toEqual([[1, 'neynar'], [2, 'neynar'], [3, 'hub']]);
+    expect(users.map(u => [u.fid, u.provider])).toEqual([[1, 'hypersnap'], [2, 'hypersnap'], [3, 'hub']]);
     expect(hub.calls).toEqual([[3, 4]]);
     expect(await r.getUser(4)).toBeNull();
   });
 
+  it('nobody is asked for a user an earlier provider already answered', async () => {
+    const hypersnap = stubProvider('hypersnap', { 1: { username: 'a' }, 2: { username: 'b' } });
+    const hub = stubProvider('hub', { 1: { username: 'a-hub' } });
+    await new FarcasterDataRouter([hypersnap, hub]).getUsers([1, 2]);
+    expect(hub.calls).toEqual([]);
+  });
+
   it('a throwing provider is skipped, not fatal', async () => {
-    const neynar = stubProvider('neynar', { 1: { username: 'a' } }, { throws: true });
+    const hypersnap = stubProvider('hypersnap', { 1: { username: 'a' } }, { throws: true });
     const hub = stubProvider('hub', { 1: { username: 'a-hub', pfp_url: 'https://p/1' } });
-    const r = new FarcasterDataRouter([neynar, hub]);
+    const r = new FarcasterDataRouter([hypersnap, hub]);
     expect((await r.getUser(1))?.provider).toBe('hub');
     expect(await r.getAvatarUrl(1)).toBe('https://p/1');
     expect(await r.getAvatarUrl(2)).toBeNull();
   });
 
-  it('`need` enriches provider-only fields from a later provider; without it nobody is asked twice', async () => {
-    const hypersnap = stubProvider('hypersnap', { 1: { username: 'a', follower_count: 10 }, 2: { username: 'b' } }, { lacks: LACKS });
-    const neynar = stubProvider('neynar', { 1: { username: 'a-neynar', pro: { status: 'subscribed' }, score: 0.7 }, 3: { username: 'c' } });
-    const r = new FarcasterDataRouter([hypersnap, neynar]);
-
-    const plain = await r.getUsers([1, 2]);
-    expect(plain.map(u => u.provider)).toEqual(['hypersnap', 'hypersnap']);
-    expect(neynar.calls).toEqual([]);                       // nothing missing, Neynar never asked
-
-    const users = await r.getUsers([1, 2, 3], { need: ['pro'] });
-    expect(neynar.calls).toEqual([[3, 1, 2]]);              // the missed FID plus the two to enrich
-    const u1 = users.find(u => u.fid === 1)!;
-    expect(u1).toMatchObject({ provider: 'hypersnap', username: 'a', follower_count: 10, pro: { status: 'subscribed' } });
-    expect(u1.score).toBeUndefined();                       // only the needed field is merged
-    expect(users.find(u => u.fid === 2)?.pro).toBeUndefined(); // Neynar had no pro for 2 → stays undefined
-    expect(users.find(u => u.fid === 3)?.provider).toBe('neynar');
-  });
-
-  it('getUserByUsername enriches `need` fields the answering provider lacks', async () => {
-    const hypersnap = stubProvider('hypersnap', { 5: { username: 'e' } }, {
-      lacks: LACKS, caps: { getUserByUsername: async () => ({ fid: 5, provider: 'hypersnap', username: 'e' }) },
-    });
-    const neynar = stubProvider('neynar', { 5: { username: 'e', power_badge: true } });
-    const r = new FarcasterDataRouter([hypersnap, neynar]);
-    expect(await r.getUserByUsername('e')).toEqual({ fid: 5, provider: 'hypersnap', username: 'e' });
-    expect(neynar.calls).toEqual([]);
-    expect(await r.getUserByUsername('e', { need: ['power_badge'] })).toMatchObject({ provider: 'hypersnap', power_badge: true });
-    expect(neynar.calls).toEqual([[5]]);
+  it('getUserByUsername comes from the first capable provider and falls through on failure', async () => {
+    const hypersnap = stubProvider('hypersnap', {}, { caps: { getUserByUsername: async () => { throw new Error('v2 down'); } } });
+    const hub = stubProvider('hub', {}, { caps: { getUserByUsername: async () => ({ fid: 5, provider: 'hub', username: 'e' }) } });
+    expect(await new FarcasterDataRouter([hypersnap, hub]).getUserByUsername('e')).toEqual({ fid: 5, provider: 'hub', username: 'e' });
   });
 
   it('getFidsByAddresses is the union over capable providers and tolerates one failing', async () => {
-    const hypersnap = stubProvider('hypersnap', {}, { caps: { getFidsByAddresses: async () => [1, 2] } });
-    const neynar = stubProvider('neynar', {}, { caps: { getFidsByAddresses: async () => [2, 3] } });
+    const a = stubProvider('a', {}, { caps: { getFidsByAddresses: async () => [1, 2] } });
+    const b = stubProvider('b', {}, { caps: { getFidsByAddresses: async () => [2, 3] } });
     const broken = stubProvider('broken', {}, { caps: { getFidsByAddresses: async () => { throw new Error('down'); } } });
     const hub = stubProvider('hub', {});
-    expect(await new FarcasterDataRouter([hypersnap, broken, neynar, hub]).getFidsByAddresses(['0xa'])).toEqual([1, 2, 3]);
-    expect(await new FarcasterDataRouter([hypersnap]).getFidsByAddresses([])).toEqual([]);
+    expect(await new FarcasterDataRouter([a, broken, b, hub]).getFidsByAddresses(['0xa'])).toEqual([1, 2, 3]);
+    expect(await new FarcasterDataRouter([a]).getFidsByAddresses([])).toEqual([]);
     expect(String(await new FarcasterDataRouter([broken]).getFidsByAddresses(['0xa']).catch(e => e))).toMatch(/down/);
     expect(await new FarcasterDataRouter([hub]).getFidsByAddresses(['0xa']).catch(e => e)).toBeInstanceOf(NoProviderError);
   });
 
   it('other capabilities skip providers that lack them and fall through on failure', async () => {
     const hub = stubProvider('hub', {});
-    const neynar = stubProvider('neynar', {}, { caps: {
+    const hypersnap = stubProvider('hypersnap', {}, { caps: {
       searchChannels: async () => { throw new Error('search down'); },
     } });
-    const r = new FarcasterDataRouter([hub, neynar]);
+    const r = new FarcasterDataRouter([hub, hypersnap]);
     expect(await r.searchChannels('x')).toEqual([]);          // fallback when every provider fails
     expect(await r.getUserByUsername('x')).toBeNull();        // nobody implements it → fallback
     expect(await r.getBestFriends(1).catch(e => e)).toBeInstanceOf(NoProviderError);
@@ -297,30 +284,40 @@ describe('FarcasterDataRouter', () => {
 });
 
 describe('initFarcasterData', () => {
-  const env = { NEYNAR_API_KEY: 'k', HUB_ENDPOINT: 'https://h', HYPERSNAP_ENDPOINT: 'https://hs' };
+  const env = { HUB_ENDPOINT: 'https://h', HYPERSNAP_ENDPOINT: 'https://hs' };
 
-  it('defaults to hypersnap,neynar,hub and honours FC_DATA_PROVIDER_ORDER', () => {
-    expect(DEFAULT_PROVIDER_ORDER).toBe('hypersnap,neynar,hub');
-    expect(initFarcasterData(env).listProviders()).toEqual(['hypersnap', 'neynar', 'hub']);
-    expect(initFarcasterData({ ...env, FC_DATA_PROVIDER_ORDER: 'neynar, hub' }).listProviders()).toEqual(['neynar', 'hub']);
-    expect(initFarcasterData({ HUB_ENDPOINT: 'https://h' }).listProviders()).toEqual(['hypersnap', 'hub']); // HUB_ENDPOINT also serves /v2
-    expect(initFarcasterData({ NEYNAR_API_KEY: 'k' }).listProviders()).toEqual(['neynar']);
-    expect(initFarcasterData({ NEYNAR_API_KEY: 'k', FC_DATA_PROVIDER_ORDER: 'neynar,bogus' }).listProviders()).toEqual(['neynar']);
+  it('defaults to hypersnap,hub and honours FC_DATA_PROVIDER_ORDER', () => {
+    expect(DEFAULT_PROVIDER_ORDER).toBe('hypersnap,hub');
+    expect(initFarcasterData(env).listProviders()).toEqual(['hypersnap', 'hub']);
+    expect(initFarcasterData({ ...env, FC_DATA_PROVIDER_ORDER: 'hub, hypersnap' }).listProviders()).toEqual(['hub', 'hypersnap']);
+    expect(initFarcasterData({ HUB_ENDPOINT: 'https://h' }).listProviders()).toEqual(['hypersnap', 'hub']); // one node serves both APIs
+    expect(initFarcasterData({ HYPERSNAP_ENDPOINT: 'https://hs' }).listProviders()).toEqual(['hypersnap', 'hub']);
+  });
+
+  it('ignores a provider name it does not know, a retired one included', () => {
+    expect(initFarcasterData({ ...env, FC_DATA_PROVIDER_ORDER: 'hypersnap,neynar,hub' }).listProviders()).toEqual(['hypersnap', 'hub']);
+    expect(() => initFarcasterData({ ...env, FC_DATA_PROVIDER_ORDER: 'neynar' })).toThrow(/No Farcaster data providers/);
   });
 
   it('points the hypersnap provider at <HYPERSNAP_ENDPOINT>/v2/farcaster, keyless', async () => {
-    const { impl, calls } = fakeFetch([['/user/bulk?', () => json({ users: [hypersnapUser(1)] })]]);
+    const { impl, calls } = fakeFetch([['/user/bulk?', () => json({ users: [wireUser(1)] })]]);
     const r = initFarcasterData({ ...env, FC_DATA_PROVIDER_ORDER: 'hypersnap' }, { fetchImpl: impl });
     expect((await r.getUser(1))?.provider).toBe('hypersnap');
     expect(calls[0].url.href).toBe('https://hs/v2/farcaster/user/bulk?fids=1');
     expect(calls[0].headers['x-api-key']).toBeUndefined();
   });
 
-  it('honours a per-call Neynar key override (Q agent key)', async () => {
-    const { impl, calls } = fakeFetch([['/user/bulk?', () => json({ users: [neynarUser(1)] })]]);
-    const r = initFarcasterData({ NEYNAR_API_KEY: 'app' }, { neynarApiKey: 'q-key', fetchImpl: impl });
-    await r.getUser(1);
-    expect(calls[0].headers['x-api-key']).toBe('q-key');
+  it('a stray third-party key in env changes nothing: every request goes to the node', async () => {
+    const { impl, calls } = fakeFetch([
+      ['/user/bulk?', () => json({ users: [] })],
+      ['/v1/userDataByFid', () => json({ messages: [] })],
+      ['/v1/verificationsByFid', () => json({ messages: [] })],
+    ]);
+    const r = initFarcasterData({ ...env, NEYNAR_API_KEY: 'left-over' }, { fetchImpl: impl });
+    expect(await r.getUser(1)).toBeNull();
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.every(c => c.url.origin === 'https://hs' || c.url.origin === 'https://h')).toBe(true);
+    expect(calls.every(c => c.headers['x-api-key'] === undefined)).toBe(true);
   });
 
   it('throws when nothing is configured', () => {
@@ -328,7 +325,7 @@ describe('initFarcasterData', () => {
   });
 });
 
-describe('getRelationship (Track C card C10)', () => {
+describe('getRelationship', () => {
   const linkOk = (fid: number, target: number) => json({
     data: { type: 'MESSAGE_TYPE_LINK_ADD', fid, linkBody: { type: 'follow', targetFid: target } }, hash: '0x64f4',
   });
@@ -347,43 +344,27 @@ describe('getRelationship (Track C card C10)', () => {
     ]);
   });
 
-  it('NeynarDataProvider maps viewer_context; the Hypersnap instance has no getRelationship', async () => {
-    const { impl, calls } = fakeFetch([
-      ['/user/bulk?fids=3&viewer_fid=975961', () => json({ users: [neynarUser(3, { viewer_context: { following: true, followed_by: true } })] })],
-    ]);
-    const neynar = new NeynarDataProvider({ apiKey: 'k', fetchImpl: impl });
-    expect(await neynar.getRelationship!(975961, 3)).toEqual({ following: true, followed_by: true });
-    expect(calls[0].url.pathname).toBe('/v2/farcaster/user/bulk');
-
-    const hypersnap = new NeynarDataProvider({ name: 'hypersnap', baseUrl: 'https://haatz.example/v2/farcaster', lacks: HYPERSNAP_LACKS, fetchImpl: impl });
-    expect(hypersnap.getRelationship).toBeUndefined();
-  });
-
-  it('the router asks the hub before Neynar whatever the configured order, and falls back', async () => {
+  it('the router takes follow edges from the hub provider and reports a failure', async () => {
     const asked: string[] = [];
-    const mk = (name: string, answer: FarcasterUser['viewer_context'] | Error): FarcasterDataProvider => ({
+    const mk = (name: string, answer: Relationship | Error): FarcasterDataProvider => ({
       name,
       getUsers: async () => [],
       getRelationship: async () => {
         asked.push(name);
         if (answer instanceof Error) throw answer;
-        return { following: !!answer?.following, followed_by: !!answer?.followed_by };
+        return answer;
       },
     });
     const hypersnap: FarcasterDataProvider = { name: 'hypersnap', getUsers: async () => [] };
 
-    const r1 = await new FarcasterDataRouter([hypersnap, mk('neynar', { following: false, followed_by: true }), mk('hub', { following: true, followed_by: false })])
-      .getRelationship(1, 2);
+    const r1 = await new FarcasterDataRouter([hypersnap, mk('hub', { following: true, followed_by: false })]).getRelationship(1, 2);
     expect(r1).toEqual({ following: true, followed_by: false });
     expect(asked).toEqual(['hub']);
 
-    asked.length = 0;
-    const r2 = await new FarcasterDataRouter([mk('neynar', { following: false, followed_by: true }), mk('hub', new Error('hub down'))])
-      .getRelationship(1, 2);
-    expect(r2).toEqual({ following: false, followed_by: true });
-    expect(asked).toEqual(['hub', 'neynar']);
+    const down = await new FarcasterDataRouter([hypersnap, mk('hub', new Error('hub down'))]).getRelationship(1, 2).catch(e => e);
+    expect(String(down.message)).toBe('hub down');
 
-    const err = await new FarcasterDataRouter([hypersnap]).getRelationship(1, 2).catch(e => e);
-    expect(err).toBeInstanceOf(NoProviderError);
+    const none = await new FarcasterDataRouter([hypersnap]).getRelationship(1, 2).catch(e => e);
+    expect(none).toBeInstanceOf(NoProviderError);
   });
 });

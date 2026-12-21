@@ -9,7 +9,7 @@
  */
 
 import { DurableObject } from "cloudflare:workers";
-import { NeynarDataProvider } from "../services/farcaster";
+import { accountStanding } from "../services/StandingService";
 import { createHypersnapService } from "../services/HypersnapService";
 
 // ============================================================================
@@ -28,37 +28,36 @@ export interface QAgentEnv {
   // Q-specific config
   QGENT_FID: string;
   QGENT_SIGNER_KEY: string; // Ed25519 private key (0x hex) registered on-chain for Q; casts + likes go to the hub
-  QGENT_NEYNAR_API_KEY: string; // Q's dedicated Neynar API key — only for getNeynarScore (Track C card C11)
   HYPERSNAP_ENDPOINT?: string;
   HUB_ENDPOINT?: string;
   QGENT_ADMIN_SECRET: string; // Required for write operations
-  QGENT_WEBHOOK_SECRET: string; // Neynar webhook secret for verification
   ANTHROPIC_API_KEY: string; // For Claude reasoning
 }
 
-// Neynar webhook payload types
-interface NeynarWebhookPayload {
-  created_at: number;
+/**
+ * A cast that mentions Q or replies to one of Q's casts, as the worker hands
+ * it over from the Hypersnap webhook (routes/webhooks.ts → POST /mention).
+ */
+export interface MentionPayload {
   type: "cast.created";
-  data: NeynarCast;
+  data: MentionCast;
 }
 
-interface NeynarCast {
-  object: "cast";
+export interface MentionCast {
   hash: string;
-  thread_hash: string;
   parent_hash: string | null;
-  parent_url: string | null;
   author: {
     fid: number;
-    username: string;
-    display_name: string;
-    pfp_url: string;
+    username?: string;
+    display_name?: string;
   };
   text: string;
-  timestamp: string;
-  embeds: Array<{ url?: string }>;
-  mentioned_profiles: Array<{ fid: number; username: string }>;
+  mentioned_profiles?: Array<{ fid: number | string; username?: string }>;
+}
+
+/** How a cast's author is named in logs and prompts: an account may have no fname. */
+function authorName(cast: MentionCast): string {
+  return cast.author.username || `fid:${cast.author.fid}`;
 }
 
 type QMode = "interview" | "cast" | "quiz" | "director" | "meta" | "research";
@@ -156,44 +155,6 @@ const TRIGGER_THRESHOLDS = {
 const TRUSTED_FIDS = new Set([
   10215,  // zoo - Qbase creator
 ]);
-
-// ============================================================================
-// Neynar webhook signature verification
-// ============================================================================
-
-/**
- * Verify a Neynar webhook delivery: X-Neynar-Signature is HMAC-SHA512(secret, rawBody)
- * as hex. The secret is tried as utf8 / hex / base64 bytes for robustness.
- */
-async function verifyNeynarHmac(secret: string, body: string, sigHex: string): Promise<boolean> {
-  const sig = sigHex.toLowerCase();
-  const enc = new TextEncoder();
-  const candidates: Uint8Array[] = [enc.encode(secret)];
-  const hex = secret.startsWith("0x") ? secret.slice(2) : secret;
-  if (hex.length >= 2 && hex.length % 2 === 0 && /^[0-9a-fA-F]+$/.test(hex)) {
-    const b = new Uint8Array(hex.length / 2);
-    for (let i = 0; i < b.length; i++) b[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
-    candidates.push(b);
-  }
-  try {
-    const bin = atob(secret.replace(/-/g, "+").replace(/_/g, "/"));
-    const b = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i);
-    if (b.length) candidates.push(b);
-  } catch { /* not base64 */ }
-
-  for (const keyBytes of candidates) {
-    const key = await crypto.subtle.importKey("raw", keyBytes, { name: "HMAC", hash: "SHA-512" }, false, ["sign"]);
-    const mac = await crypto.subtle.sign("HMAC", key, enc.encode(body));
-    const macHex = [...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, "0")).join("");
-    if (macHex === sig) return true;
-  }
-  return false;
-}
-
-// ============================================================================
-// QAgent Durable Object
-// ============================================================================
 
 export class QAgent extends DurableObject<QAgentEnv> {
   private state: QState;
@@ -739,30 +700,9 @@ export class QAgent extends DurableObject<QAgentEnv> {
   // ==========================================================================
 
   /**
-   * Fetch Neynar engagement score for a user.
-   * Returns null if the API call fails or the score is absent.
-   * Uses QGENT_NEYNAR_API_KEY (Q's dedicated key).
+   * Handle a mention of Q or a reply to one of its casts.
    */
-  private async getNeynarScore(fid: number): Promise<number | null> {
-    try {
-      const [user] = await new NeynarDataProvider({ apiKey: this.env.QGENT_NEYNAR_API_KEY }).getUsers([fid]);
-      const score = user?.score;
-      if (typeof score !== "number") {
-        console.warn(`[Q] No Neynar score for fid=${fid}`);
-        return null;
-      }
-      console.log(`[Q] @${fid} Neynar score: ${score.toFixed(2)}`);
-      return score;
-    } catch (error) {
-      console.error("[Q] Error fetching Neynar score:", error);
-      return null;
-    }
-  }
-
-  /**
-   * Handle incoming Neynar webhook for mentions/replies
-   */
-  async handleWebhook(payload: NeynarWebhookPayload): Promise<{ processed: boolean; action?: string; error?: string }> {
+  async handleWebhook(payload: MentionPayload): Promise<{ processed: boolean; action?: string; error?: string }> {
     await this.initialize();
 
     const cast = payload.data;
@@ -774,23 +714,23 @@ export class QAgent extends DurableObject<QAgentEnv> {
       return { processed: true, action: "ignored_self" };
     }
 
-    console.log(`[Q] Webhook received: ${cast.author.username} said "${cast.text.substring(0, 50)}..."`);
+    console.log(`[Q] Mention received: ${authorName(cast)} said "${cast.text.substring(0, 50)}..."`);
 
     // Check if user is trusted
     const isTrusted = TRUSTED_FIDS.has(authorFid);
     if (isTrusted) {
-      console.log(`[Q] @${cast.author.username} is a trusted user`);
+      console.log(`[Q] @${authorName(cast)} is a trusted user`);
     }
 
-    // Fetch Neynar engagement score for spam filtering.
-    // Trusted FIDs bypass the threshold but we still fetch the score
-    // for context in the response.
-    const neynarScore = await this.getNeynarScore(authorFid);
-    const MIN_NEYNAR_SCORE = 0.69;
-
-    if (!isTrusted && neynarScore !== null && neynarScore < MIN_NEYNAR_SCORE) {
-      console.log(`[Q] Skipping reply — @${cast.author.username} Neynar score ${neynarScore} < ${MIN_NEYNAR_SCORE}`);
-      return { processed: true, action: "filtered_low_neynar_score" };
+    // Spam filter: Q answers established accounts only (StandingService:
+    // World ID, or a pre-fork account with a follower floor). Trusted FIDs
+    // skip it. When the node cannot be asked, Q stays quiet.
+    if (!isTrusted) {
+      const standing = await accountStanding(this.env, authorFid);
+      if (!standing.ok) {
+        console.log(`[Q] Skipping reply — @${authorName(cast)} standing: ${standing.reason}`);
+        return { processed: true, action: `filtered_standing_${standing.reason}` };
+      }
     }
 
     // Check rate limits for replies
@@ -801,11 +741,11 @@ export class QAgent extends DurableObject<QAgentEnv> {
     }
 
     // Determine if this is a mention or reply
-    const isMention = cast.mentioned_profiles?.some(p => p.fid === myFid);
+    const isMention = !!cast.mentioned_profiles?.some(p => Number(p.fid) === myFid);
     const isReply = cast.parent_hash !== null;
 
     // Generate a response using Claude
-    const response = await this.generateResponse(cast, isMention, isReply, neynarScore);
+    const response = await this.generateResponse(cast, isMention, isReply);
     
     if (!response) {
       console.log("[Q] Decided not to respond");
@@ -835,10 +775,9 @@ export class QAgent extends DurableObject<QAgentEnv> {
    * Generate a response using Claude
    */
   private async generateResponse(
-    cast: NeynarCast, 
-    isMention: boolean, 
+    cast: MentionCast,
+    isMention: boolean,
     isReply: boolean,
-    neynarScore: number | null
   ): Promise<string | null> {
 
 
@@ -888,10 +827,7 @@ Cast guidelines:
 
 
     // Build context about the author
-    let authorContext = `Author: @${cast.author.username} (${cast.author.display_name})`;
-    if (neynarScore !== null) {
-      authorContext += `\nNeynar engagement score: ${neynarScore.toFixed(2)}`;
-    }
+    const authorContext = `Author: @${authorName(cast)}${cast.author.display_name ? ` (${cast.author.display_name})` : ""}`;
 
     const userMessage = `${isMention ? "Someone mentioned you" : "Someone replied to your cast"}:
 
@@ -945,12 +881,12 @@ Generate a brief, thoughtful response (under 300 chars). If you shouldn't respon
   /**
    * Log a conversation exchange
    */
-  private async logConversation(incomingCast: NeynarCast, myResponse: string): Promise<void> {
+  private async logConversation(incomingCast: MentionCast, myResponse: string): Promise<void> {
     const id = crypto.randomUUID();
     const context = JSON.stringify({
       incoming: {
         hash: incomingCast.hash,
-        author: incomingCast.author.username,
+        author: authorName(incomingCast),
         text: incomingCast.text,
       },
       response: myResponse,
@@ -1054,52 +990,28 @@ Generate a brief, thoughtful response (under 300 chars). If you shouldn't respon
       return Response.json({ directives });
     }
 
-    // --- Webhook Endpoint (verified by Neynar secret) ---
-
-    // POST /webhook - Receive Neynar webhook for mentions/replies
-    if (request.method === "POST" && path === "/webhook") {
-      if (!this.env.QGENT_WEBHOOK_SECRET) {
-        console.error("[Q] QGENT_WEBHOOK_SECRET not configured; refusing webhook");
-        return Response.json({ error: "Webhook not configured" }, { status: 503 });
-      }
-      // Neynar signs each delivery: X-Neynar-Signature = HMAC-SHA512(secret, rawBody) hex.
-      const rawBody = await request.text();
-      const sig = request.headers.get("X-Neynar-Signature");
-      if (!sig || !(await verifyNeynarHmac(this.env.QGENT_WEBHOOK_SECRET, rawBody, sig))) {
-        return Response.json({ error: "Unauthorized" }, { status: 401 });
-      }
-
-      try {
-        const payload = JSON.parse(rawBody) as NeynarWebhookPayload;
-
-        // Only process cast.created events
-        if (payload.type !== "cast.created") {
-          return Response.json({ processed: false, reason: "unsupported_event_type" });
-        }
-
-        // Skip oracle-council summons: a "council" reply (which mentions @qgent) is
-        // handled by the qbase oracle council (Hypersnap → OracleAgent posts qlaude/
-        // qemini/chatqpt). Match the keyword on a reply — Neynar may strip the
-        // @mention from cast.text. Q stays quiet; other mentions/replies run normally.
-        const cast = payload.data;
-        if (cast?.parent_hash && /\bcouncil\b/i.test(cast?.text ?? "")) {
-          console.log("[Q] Skipping oracle-council summon (handled by the council)");
-          return Response.json({ processed: false, reason: "council_summon" });
-        }
-
-        const result = await this.handleWebhook(payload);
-        return Response.json(result);
-      } catch (error) {
-        console.error("[Q] Webhook processing error:", error);
-        return Response.json({ processed: false, error: String(error) }, { status: 500 });
-      }
-    }
-
     // --- Protected Endpoints (require admin secret) ---
 
     const auth = this.checkAuth(request);
     if (!auth.authorized) {
       return Response.json({ error: auth.error }, { status: 401 });
+    }
+
+    // POST /mention - A cast that mentions Q or replies to it. Called by the
+    // worker's own /webhooks/hypersnap handler, which has already checked the
+    // node's signature on the delivery; nothing outside the worker holds the
+    // admin secret this needs.
+    if (request.method === "POST" && path === "/mention") {
+      try {
+        const payload = await request.json() as MentionPayload;
+        if (payload?.type !== "cast.created" || !payload.data?.hash || !payload.data.author?.fid) {
+          return Response.json({ processed: false, reason: "unsupported_event" }, { status: 400 });
+        }
+        return Response.json(await this.handleWebhook(payload));
+      } catch (error) {
+        console.error("[Q] Mention processing error:", error);
+        return Response.json({ processed: false, error: String(error) }, { status: 500 });
+      }
     }
 
     // POST /chat - Backroom conversation with Zoo

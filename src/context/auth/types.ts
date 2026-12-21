@@ -10,6 +10,6 @@ export interface User {
   bio?: string; // Native profile bio
   profileSource?: string; // 'farcaster' | 'native' | 'passkey'
   quickAuthToken?: string; // JWT from Quick Auth (MiniApp)
-  sessionToken?: string; // Session token from SIWF or passkey exchange (Web)
+  sessionToken?: string; // qbase session token (web: Hypersnap, passkey, Ethereum or World ID sign-in)
   passkeyAddress?: string; // Quilibrium passkey address (for passkey auth)
 }

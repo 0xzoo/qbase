@@ -4,13 +4,14 @@
  * Bots: wrangler secrets, one per account (the same map the queue consumer and
  * the agents use). Users: the key they authorised with a gasless KEY_ADD
  * (services/hypersnap/GaslessSignerService.ts), sealed in `user_signers`
- * with `provider = 'hypersnap'`. A person without one falls through to the
- * Neynar providers.
+ * with `provider = 'hypersnap'`. A person without one has no signer: nothing
+ * can be cast or liked as them until they authorise a key at /hypersnap.
  *
- * Unlike `snapchainSignerLookup`, this does not require a D1 row for a bot:
- * the key is registered on-chain (scripts/register-anon-signer.ts) and the
- * hub rejects an unregistered signer with 400 "invalid signer", which the
- * routers treat as "try the next provider".
+ * A bot needs no D1 row: the key is on the account (on-chain via
+ * scripts/register-anon-signer.ts, or a gasless KEY_ADD via
+ * scripts/register-bot-signer.ts) and the node rejects an unregistered signer
+ * with 400 "invalid signer", which the routers surface as a failure.
+ * A bot whose secret is not set resolves to null here.
  */
 
 import { userSignerKey } from '../hypersnap/GaslessSignerService';
@@ -36,7 +37,3 @@ export async function hubSignerLookup(fid: number, env: any): Promise<HubSigner 
   return userSignerKey(env, fid);
 }
 
-/** `hubSignerLookup` for people only: a bot account never resolves here. */
-export async function userHubSignerLookup(fid: number, env: any): Promise<HubSigner | null> {
-  return userSignerKey(env, fid);
-}

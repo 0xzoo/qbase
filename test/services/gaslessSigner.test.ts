@@ -443,7 +443,7 @@ describe('GaslessSignerService', () => {
   });
 
   it('the cast router publishes as the person through Hypersnap, signed by their key', async () => {
-    const e = { ...testEnv(), NEYNAR_API_KEY: 'unused' };
+    const e = testEnv();
     const req = await beginSignerRequest(e, fid);
     mergeLast(req);
     await completeSignerRequest(e, fid, await sign(custody, req), { confirmDelayMs: 1 });

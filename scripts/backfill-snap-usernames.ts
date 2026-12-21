@@ -2,24 +2,26 @@
  * One-time backfill: fix users with placeholder "user-{fid}" display names.
  *
  * These were created by the snap answer flow (ensureUserByFid) which didn't
- * fetch Neynar profiles. This script finds them all and updates fname from
+ * fetch profiles. This script finds them all and updates fname from
  * the real Farcaster username.
  *
  * Usage:
- *   NEYNAR_API_KEY=<key> npx tsx scripts/backfill-snap-usernames.ts
+ *   npx tsx scripts/backfill-snap-usernames.ts
+ *
+ * Profiles come from the Hypersnap node (HYPERSNAP_BASE, default hs1.qbase.tech), no key.
  *
  * Uses wrangler's local D1 via the same bindings the dev server uses.
  * For production, run against the remote D1 or adapt the DB binding.
  */
 
-const NEYNAR_API_KEY = process.env.NEYNAR_API_KEY;
-const NEYNAR_BULK_URL = 'https://api.neynar.com/v2/farcaster/user/bulk';
+const NODE = (process.env.HYPERSNAP_BASE || 'https://hs1.qbase.tech').replace(/\/+$/, '');
+const BULK_URL = `${NODE}/v2/farcaster/user/bulk`;
 
-// Rate limit: Neynar allows ~60 req/min on free tier
-const RATE_LIMIT_MS = 1100;
-const BATCH_SIZE = 50; // Neynar bulk endpoint max
+// Be gentle with the node
+const RATE_LIMIT_MS = 300;
+const BATCH_SIZE = 50;
 
-interface NeynarProfile {
+interface NetworkProfile {
   username?: string;
   display_name?: string;
   pfp_url?: string;
@@ -34,21 +36,19 @@ function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-async function fetchProfiles(fids: number[]): Promise<Map<number, NeynarProfile>> {
-  const result = new Map<number, NeynarProfile>();
-  if (!NEYNAR_API_KEY || fids.length === 0) return result;
+async function fetchProfiles(fids: number[]): Promise<Map<number, NetworkProfile>> {
+  const result = new Map<number, NetworkProfile>();
+  if (fids.length === 0) return result;
 
   const params = fids.map((f) => `fids=${f}`).join('&');
-  const res = await fetch(`${NEYNAR_BULK_URL}?${params}`, {
-    headers: { 'x-api-key': NEYNAR_API_KEY },
-  });
+  const res = await fetch(`${BULK_URL}?${params}`, { headers: { accept: 'application/json' } });
 
   if (!res.ok) {
-    console.error(`  Neynar bulk fetch failed: ${res.status}`);
+    console.error(`  Bulk profile fetch failed: ${res.status}`);
     return result;
   }
 
-  const data = (await res.json()) as { users?: Array<{ fid: number } & NeynarProfile> };
+  const data = (await res.json()) as { users?: Array<{ fid: number } & NetworkProfile> };
   for (const u of data.users || []) {
     if (u.username) {
       result.set(u.fid, {
@@ -62,11 +62,6 @@ async function fetchProfiles(fids: number[]): Promise<Map<number, NeynarProfile>
 }
 
 async function main() {
-  if (!NEYNAR_API_KEY) {
-    console.error('Set NEYNAR_API_KEY environment variable');
-    process.exit(1);
-  }
-
   // Dynamic import for wrangler's D1 local binding
   // For remote D1, use: wrangler d1 execute prod-qbase --remote --command "..."
   let DB: any;
@@ -97,7 +92,7 @@ ORDER BY fid;
   `);
 
   console.log('\nStep 2: Run this script with the FIDs from step 1:');
-  console.log('  NEYNAR_API_KEY=<key> npx tsx scripts/backfill-snap-usernames.ts --fids 7143,12345,...');
+  console.log('  npx tsx scripts/backfill-snap-usernames.ts --fids=7143,12345,...');
 
   // If --fids argument provided, do the actual backfill
   const fidsArg = process.argv.find((a) => a.startsWith('--fids='));
@@ -108,10 +103,10 @@ ORDER BY fid;
       process.exit(1);
     }
 
-    console.log(`\nFetching profiles for ${fids.length} users from Neynar...`);
+    console.log(`\nFetching profiles for ${fids.length} users from the node...`);
 
     // Batch into groups of BATCH_SIZE
-    const allProfiles = new Map<number, NeynarProfile>();
+    const allProfiles = new Map<number, NetworkProfile>();
     for (let i = 0; i < fids.length; i += BATCH_SIZE) {
       const batch = fids.slice(i, i + BATCH_SIZE);
       console.log(`  Batch ${Math.floor(i / BATCH_SIZE) + 1}/${Math.ceil(fids.length / BATCH_SIZE)}: fids ${batch[0]}..${batch[batch.length - 1]}`);
@@ -137,7 +132,7 @@ ORDER BY fid;
         );
         console.log(`  ${fid}: user-${fid} → ${profile.username} (${profile.display_name || 'no display name'})`);
       } else {
-        console.log(`  ${fid}: NOT FOUND on Neynar — skipping`);
+        console.log(`  ${fid}: NOT FOUND on the node — skipping`);
       }
     }
 

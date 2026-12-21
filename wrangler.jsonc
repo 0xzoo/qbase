@@ -176,15 +176,18 @@
 	"vars": {
 		"QGENT_FID": "975961",
 		"QBASE_FID": "272012",
-		"SPONSOR_SIGNER": "true",
 		"QSTORAGE_ENDPOINT": "https://qstorage.quilibrium.com",
 		"QSTORAGE_BUCKET": "qbase",
 		"QSTORAGE_REGION": "q-world-1",
 		"QQ_CONTRACT_ADDRESS": "0x7d39833d9d5baa835ba19e964e4ba114521ccfe4",
 		"HOSTNAME": "qbase.tech",
-		"BARTLET_AIRDROP_ENABLED": "1",
-		"VALUES_AIRDROP_ENABLED": "1",
-		"APPERCEPTION_AIRDROP_ENABLED": "1",
+		// Quiz airdrops are OFF (2026-12-15): the third-party score that gated
+		// them is gone and Hypersnap accounts are free to create. Turning one
+		// back on pays only accounts with a World ID credential
+		// (worker/services/quizAirdrop.ts) until identity cost is designed.
+		"BARTLET_AIRDROP_ENABLED": "0",
+		"VALUES_AIRDROP_ENABLED": "0",
+		"APPERCEPTION_AIRDROP_ENABLED": "0",
 		"BASE_RPC_URL": "https://base.llamarpc.com",
 		"QBASE_GATE_ADDRESS": "0x3fA4CC86B79d22Db14d0f3F9031F1a6F198b8DEC",
 		"AIRDROP_VAULT_ADDRESS": "0x6a7E477D15ee349c7bBB5c57d28f583B5cC5BFba",
@@ -213,6 +216,10 @@
 		// Comma list. A request the primary node cannot serve is replayed here
 		// (worker/services/hypersnapFailover.ts).
 		"HYPERSNAP_FALLBACK_ENDPOINTS": "https://haatz.quilibrium.com",
+		// Read providers, in order; both are the node above (worker/services/farcaster).
+		"FC_DATA_PROVIDER_ORDER": "hypersnap,hub",
+		// "1" = Q answers casts that mention it (forwarded from /webhooks/hypersnap).
+		"Q_MENTION_REPLIES": "0",
 		"QBASE_EMBED_HOST": "qbase.tech",
 		// Feature flag: set to "true" to read from question_meta/answer_meta/cast_stats_cache
 		// instead of the legacy queries/Answers tables. Default "false" (old path).

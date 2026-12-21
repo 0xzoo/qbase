@@ -9,7 +9,7 @@
  *   - `closes_at` is required and defines the wave; must be in the future and
  *     within MAX_WAVE_DURATION_MS (1 year — kept deliberately, raise on demand).
  *   - `eligibility_gate` is optional. Snapshots are expensive (Alchemy +
- *     Neynar, ~30s ceiling), so a gate whose params match a prior wave's copies
+ *     the node, ~30s ceiling), so a gate whose params match a prior wave's copies
  *     that wave's resolved `snapshot_fids`; `resnapshot: true` forces a fresh one.
  *   - `options_config` (open options) lives on the wave; the option set is
  *     re-seeded from the question's `a_options` on every wave.

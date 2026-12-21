@@ -3,7 +3,7 @@
  *
  * Handles:
  * - GET  /api/users/by-handle/:handle      qbase profile by handle (any sign-in method)
- * - GET  /api/users/by-username/:username  Server-side Neynar profile lookup
+ * - GET  /api/users/by-username/:username  Server-side profile lookup on the node
  * - POST /api/users/check-username         Handle availability (HandleService rules)
  * - POST /api/users                        Create or update user record
  * - PATCH /api/users/profile               Update own native profile fields
@@ -142,7 +142,7 @@ export async function handleUserRoutes(request: Request, env: Env): Promise<Resp
         } catch { /* fall through */ }
         if (!farcaster) {
           try {
-            farcaster = await initFarcasterData(env).getUser(fid, { need: ['power_badge'] });
+            farcaster = await initFarcasterData(env).getUser(fid);
             if (farcaster) {
               farcaster.profile ??= { bio: { text: '' } };
               farcaster.profile.bio ??= { text: '' };
@@ -173,9 +173,8 @@ export async function handleUserRoutes(request: Request, env: Env): Promise<Resp
   }
 
   // GET /api/users/by-username/:username — server-side profile lookup through
-  // the Farcaster data provider stack (Neynar → hub). Replaces a client-side
-  // call that would have exposed VITE_NEYNAR_API_KEY in the browser bundle.
-  // Cached briefly in KV so a profile-page hit doesn't burn quota on every navigation.
+  // the data provider stack (the node's /v2 API, then its bare hub API).
+  // Cached briefly in KV so a profile-page hit is not a node call on every navigation.
   const byUsernameMatch = pathname.match(/^\/api\/users\/by-username\/([^/]+)$/);
   if (byUsernameMatch && request.method === "GET") {
     const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
@@ -186,7 +185,7 @@ export async function handleUserRoutes(request: Request, env: Env): Promise<Resp
     if (!username || !/^[a-z0-9][a-z0-9._-]{0,32}$/.test(username)) {
       return Response.json({ error: 'Invalid username' }, { status: 400 });
     }
-    const cacheKey = `neynar_profile:${username}`;
+    const cacheKey = `fc_profile_by_name:${username}`;
     try {
       const cached = await env.KV_USER_PROFILES.get(cacheKey);
       if (cached) {
@@ -199,8 +198,7 @@ export async function handleUserRoutes(request: Request, env: Env): Promise<Resp
 
     let user: FarcasterUser | null;
     try {
-      // The profile page renders `power_badge` (Neynar-only) — enrich it when Haatz answered first.
-      user = await initFarcasterData(env).getUserByUsername(username, { need: ['power_badge'] });
+      user = await initFarcasterData(env).getUserByUsername(username);
     } catch (err) {
       console.error('[users] profile lookup threw:', err);
       return Response.json({ error: 'Upstream unavailable' }, { status: 502 });
@@ -218,7 +216,7 @@ export async function handleUserRoutes(request: Request, env: Env): Promise<Resp
             WHERE lower(u.fname) = ?
            LIMIT 1`,
         ).bind(username, username).first() as { fid: number } | null;
-        if (known?.fid) user = await initFarcasterData(env).getUser(Number(known.fid), { need: ['power_badge'] });
+        if (known?.fid) user = await initFarcasterData(env).getUser(Number(known.fid));
       } catch (err) {
         console.warn('[users] username fallback failed:', err);
       }

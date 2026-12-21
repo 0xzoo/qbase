@@ -172,9 +172,9 @@ export class AllowlistService {
   }
 
   /**
-   * Refresh a besties allowlist from Neynar
+   * Refresh a besties allowlist from the follow graph
    */
-  static async refreshFromNeynar(
+  static async refreshBesties(
     env: Env,
     allowlistId: string,
     userId: number,
@@ -194,7 +194,7 @@ export class AllowlistService {
       throw new Error('Missing FID in source parameters');
     }
 
-    // Fetch fresh besties from Neynar
+    // Fetch fresh besties
     const fids = await importBestiesFn(sourceParams.fid, sourceParams.limit || 50);
     const userIds = await this.resolveFidsToUserIds(env, fids);
 
@@ -236,7 +236,7 @@ export class AllowlistService {
     env: Env,
     allowlistId: string,
     requesterUserId: number,
-    checkNeynarRelationshipFn?: (ownerFid: number, requesterFid: number, relationType: string) => Promise<boolean>
+    checkRelationshipFn?: (ownerFid: number, requesterFid: number, relationType: string) => Promise<boolean>
   ): Promise<boolean> {
     // Try cache first
     const cacheKey = `allowlist:membership:${allowlistId}:${requesterUserId}`;
@@ -263,8 +263,8 @@ export class AllowlistService {
         const memberIds: number[] = JSON.parse(allowlist.members);
         isMember = memberIds.includes(requesterUserId);
       }
-    } else if (checkNeynarRelationshipFn) {
-      // Dynamic lists: check via Neynar
+    } else if (checkRelationshipFn) {
+      // Dynamic lists: check the follow graph
       const sourceParams = allowlist.source_params ? JSON.parse(allowlist.source_params) : {};
       const ownerFid = sourceParams.fid;
 
@@ -275,7 +275,7 @@ export class AllowlistService {
         `).bind(requesterUserId).first();
 
         if (requesterUser?.fid) {
-          isMember = await checkNeynarRelationshipFn(ownerFid, requesterUser.fid, allowlist.list_type);
+          isMember = await checkRelationshipFn(ownerFid, requesterUser.fid, allowlist.list_type);
         }
       }
     }

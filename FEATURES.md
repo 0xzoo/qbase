@@ -42,12 +42,13 @@ session state machines, append-only answer dedup.
 
 **Snap quizzes** — bartlet (Bartle taxonomy), values (5-dimension), apperception
 (cognitive style, $QQ-gated LLM dim narratives), plus browser flow at `/quiz/{slug}`.
-Completion airdrops: 4.42M $QQ, Neynar-score-gated, shared 1k-slot cohort, D1-deduped.
+Completion airdrops: 4.42M $QQ, shared 1k-slot cohort, D1-deduped; paused since 2026-12-15 (World ID required when on).
 
-**Cast publishing** — CastRouter provider chain (Snapchain primary, Neynar fallback);
+**Cast publishing** — CastRouter on qbase's own Hypersnap node (bots and people sign with keys qbase holds; no third-party signer service);
 text answers cast as replies via queue; anonymous content casts from @4n0n.
 
-**Auth** — Farcaster Quick Auth (miniapp), SIWF (web, single-use nonce), Quilibrium
+**Auth** — Farcaster Quick Auth (miniapp), Sign in with Hypersnap (web: a SIWE
+message from the account's custody address, checked against qbase's node), Quilibrium
 passkey (WebAuthn + Ed448, PRF-wrapped keys). FID is the Users primary key. Web
 signups get a Farcaster account created. Per-IP rate limiting via Durable Object.
 
@@ -57,7 +58,7 @@ Albert Sans; known nit: no emoji glyphs).
 ## Agents & economy
 
 **Q agent** — Durable Object social scientist (@qgent): webhook-driven replies with
-prompt-injection sanitization + Neynar-score gating, rate-limited casting, research
+prompt-injection sanitization + account-standing gating, rate-limited casting, research
 program memory.
 
 **$QQ token** — ERC-20 on Base (`/qq` swap UI via Flaunch). Live uses: quiz airdrops,

@@ -71,13 +71,13 @@ export async function handleOGRoutes(request: Request, env: Env): Promise<Respon
           // Users.fid is the person key (account id after the cutover); the
           // Farcaster profile is looked up by the account's linked fid.
           const fcFid = await farcasterFidOf(env, Number(user.fid));
-          const neynarUser = fcFid ? await initFarcasterData(env).getUser(fcFid) : null;
+          const fcUser = fcFid ? await initFarcasterData(env).getUser(fcFid) : null;
 
-          if (neynarUser) {
+          if (fcUser) {
             profile = {
-              username: neynarUser.username ?? username,
-              displayName: neynarUser.display_name ?? neynarUser.username ?? username,
-              pfp_url: neynarUser.pfp_url
+              username: fcUser.username ?? username,
+              displayName: fcUser.display_name ?? fcUser.username ?? username,
+              pfp_url: fcUser.pfp_url
             };
 
             // Cache it for next time
@@ -144,17 +144,17 @@ export async function handleOGRoutes(request: Request, env: Env): Promise<Respon
 
           // If still no PFP, resolve through the data provider stack
           if (!pfpUrl) {
-            const neynarUser = await initFarcasterData(env).getUser(questionData.coiner_fid);
-            if (neynarUser?.pfp_url) {
-              pfpUrl = neynarUser.pfp_url;
-              console.log(`[OG Question] Got PFP via ${neynarUser.provider}: ${pfpUrl}`);
+            const fcUser = await initFarcasterData(env).getUser(questionData.coiner_fid);
+            if (fcUser?.pfp_url) {
+              pfpUrl = fcUser.pfp_url;
+              console.log(`[OG Question] Got PFP via ${fcUser.provider}: ${pfpUrl}`);
               // Cache it for next time
               await env.KV_USER_PROFILES.put(
                 questionData.coiner_fid.toString(),
                 JSON.stringify({
-                  username: neynarUser.username,
-                  displayName: neynarUser.display_name,
-                  pfp_url: neynarUser.pfp_url
+                  username: fcUser.username,
+                  displayName: fcUser.display_name,
+                  pfp_url: fcUser.pfp_url
                 }),
                 { expirationTtl: 86400 }
               );

@@ -19,7 +19,8 @@ import {
   resetHypersnapFailover,
 } from '../../worker/services/hypersnapFailover';
 import { isNativeFid, parseFid } from '../../worker/services/farcaster/fid';
-import { HYPERSNAP_LACKS, NeynarDataProvider } from '../../worker/services/farcaster/NeynarDataProvider';
+import { HypersnapDataProvider } from '../../worker/services/farcaster/HypersnapDataProvider';
+import { HubDataProvider } from '../../worker/services/farcaster/HubDataProvider';
 import { FarcasterDataRouter, initFarcasterData } from '../../worker/services/farcaster/FarcasterDataRouter';
 import { HypersnapError, HypersnapService, createHypersnapService, messageHashHex } from '../../worker/services/HypersnapService';
 import { isFidSigner } from '../../worker/routes/webhooks';
@@ -187,7 +188,7 @@ describe('failoverFetch', () => {
 
   it('leaves other hosts alone', async () => {
     const { fetchImpl, calls } = make(() => new Response('down', { status: 503 }));
-    const res = await fetchImpl('https://api.neynar.com/v2/farcaster/user/bulk?fids=1');
+    const res = await fetchImpl('https://elsewhere.example/v2/farcaster/user/bulk?fids=1');
     expect(res.status).toBe(503);
     expect(calls).toHaveLength(1);
     // A host that merely starts with the primary's name is not the primary.
@@ -207,7 +208,7 @@ describe('native accounts through the data providers', () => {
 
   it('a string fid becomes a number and the placeholder username is dropped', async () => {
     const { impl } = fakeFetch(() => json({ users: [nativeWire, { object: 'user', fid: 3321680, username: 'polls' }] }));
-    const p = new NeynarDataProvider({ name: 'hypersnap', baseUrl: `${HS1}/v2/farcaster`, lacks: HYPERSNAP_LACKS, fetchImpl: impl });
+    const p = new HypersnapDataProvider({ baseUrl: `${HS1}/v2/farcaster`, fetchImpl: impl });
     const users = await p.getUsers([4294967296, 3321680]);
     expect(users.map(u => u.fid)).toEqual([4294967296, 3321680]);
     expect(users[0].username).toBeUndefined();
@@ -217,20 +218,20 @@ describe('native accounts through the data providers', () => {
 
   it('the router finds a native account by its numeric fid and asks nobody else', async () => {
     const hs = fakeFetch(() => json({ users: [nativeWire] }));
-    const neynar = fakeFetch(() => json({ users: [] }));
+    const hub = fakeFetch(() => json({ messages: [] }));
     const router = new FarcasterDataRouter([
-      new NeynarDataProvider({ name: 'hypersnap', baseUrl: `${HS1}/v2/farcaster`, lacks: HYPERSNAP_LACKS, fetchImpl: hs.impl }),
-      new NeynarDataProvider({ apiKey: 'k', fetchImpl: neynar.impl }),
+      new HypersnapDataProvider({ baseUrl: `${HS1}/v2/farcaster`, fetchImpl: hs.impl }),
+      new HubDataProvider({ hubEndpoint: HS1, fetchImpl: hub.impl }),
     ]);
     const user = await router.getUser(4294967296);
     expect(user?.fid).toBe(4294967296);
     expect(user?.provider).toBe('hypersnap');
-    expect(neynar.calls).toHaveLength(0);
+    expect(hub.calls).toHaveLength(0);
   });
 
   it('drops a record whose fid is unusable instead of keying on it', async () => {
     const { impl } = fakeFetch(() => json({ users: [{ object: 'user', fid: 'abc' }, { object: 'user', fid: String(2 ** 40) }] }));
-    const p = new NeynarDataProvider({ name: 'hypersnap', baseUrl: `${HS1}/v2/farcaster`, fetchImpl: impl });
+    const p = new HypersnapDataProvider({ baseUrl: `${HS1}/v2/farcaster`, fetchImpl: impl });
     expect(await p.getUsers([1])).toEqual([]);
   });
 
@@ -238,12 +239,12 @@ describe('native accounts through the data providers', () => {
     const { impl } = fakeFetch(url => (url.pathname.endsWith('/user/bulk-by-address')
       ? json({ '0xabc': [{ fid: '4294967297' }, { fid: 7 }] })
       : json({ users: [{ fid: '4294967298' }, { fid: 9 }, { fid: 'nope' }] })));
-    const p = new NeynarDataProvider({ name: 'hypersnap', baseUrl: `${HS1}/v2/farcaster`, fetchImpl: impl });
+    const p = new HypersnapDataProvider({ baseUrl: `${HS1}/v2/farcaster`, fetchImpl: impl });
     expect(await p.getFidsByAddresses(['0xABC'])).toEqual([7, 4294967297]);
     expect(await p.getBestFriends(1, 10)).toEqual([4294967298, 9]);
   });
 
-  it('initFarcasterData fails over between nodes before it falls back to Neynar', async () => {
+  it('initFarcasterData fails over between nodes and asks no other host', async () => {
     const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL) => {
       const url = new URL(String(input));
       if (url.origin === HS1) return new Response('down', { status: 503 });
@@ -251,7 +252,7 @@ describe('native accounts through the data providers', () => {
       throw new Error(`unexpected host ${url.origin}`);
     });
     const router = initFarcasterData({
-      HYPERSNAP_ENDPOINT: HS1, HUB_ENDPOINT: HS1, HYPERSNAP_FALLBACK_ENDPOINTS: HAATZ, NEYNAR_API_KEY: 'k',
+      HYPERSNAP_ENDPOINT: HS1, HUB_ENDPOINT: HS1, HYPERSNAP_FALLBACK_ENDPOINTS: HAATZ,
     });
     const user = await router.getUser(5);
     expect(user?.username).toBe('five');

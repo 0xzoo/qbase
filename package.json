@@ -24,8 +24,6 @@
   "dependencies": {
     "@cf-wasm/resvg": "^0.3.3",
     "@chenglou/pretext": "^0.0.1",
-    "@farcaster/auth-client": "^0.7.0",
-    "@farcaster/auth-kit": "^0.8.1",
     "@farcaster/frame-sdk": "^0.1.12",
     "@farcaster/hub-nodejs": "^0.15.9",
     "@farcaster/miniapp-sdk": "^0.2.1",
@@ -33,7 +31,6 @@
     "@farcaster/quick-auth": "^0.0.8",
     "@farcaster/snap": "^2.2.0",
     "@flaunch/sdk": "^0.9.9",
-    "@neynar/nodejs-sdk": "^3.97.0",
     "@tanstack/react-query": "^5.90.16",
     "@tanstack/react-query-devtools": "^5.91.2",
     "@types/node": "^25.0.3",

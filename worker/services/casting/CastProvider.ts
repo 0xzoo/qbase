@@ -1,10 +1,8 @@
 /**
  * CastProvider — abstract interface for publishing casts to Farcaster.
  *
- * Implementations:
- *   - NeynarCastProvider    (Neynar REST API — current user/bot signing)
- *   - SnapchainCastProvider (Snapchain hub protocol — main target)
- *   - HypersnapCastProvider (Hypersnap hub protocol — future, new users)
+ * Implementation:
+ *   - HypersnapCastProvider (qbase's Hypersnap node — bots and people)
  *
  * The route handler calls CastRouter.publish() instead of branching on
  * provider type. This keeps farcaster.ts clean and makes adding/removing
@@ -33,8 +31,8 @@ export interface CastResult {
 
 export interface SignerInfo {
   fid: number;
-  signer_key: string;       // Neynar signer_uuid OR Ed25519 public key hex
-  provider: string;         // 'neynar' | 'snapchain' | 'hypersnap'
+  signer_key: string;       // Ed25519 public key hex
+  provider: string;         // 'hypersnap'
   status: 'pending' | 'approved' | 'revoked';
 }
 

@@ -12,7 +12,7 @@
  *      balances when `withTokenBalances=true` — well-defined for ERC-721
  *      and works for ERC-20 in practice.
  *   4. Filter holders where balance ≥ min_balance_wei
- *   5. Neynar bulk-by-address (350-batch) → FIDs, deduped
+ *   5. the node's bulk-by-address (350-batch) → FIDs, deduped
  *
  * v0 LIMITS (same shape as the NFT service): synchronous inside the
  * create-query handler, ~30s wall-clock ceiling on Workers, hard cap on
@@ -79,9 +79,6 @@ export async function snapshotTokenHolders(
   }
   if (!env.ALCHEMY_API_KEY) {
     throw new Error('ALCHEMY_API_KEY missing — cannot run token snapshot');
-  }
-  if (!env.NEYNAR_API_KEY) {
-    throw new Error('NEYNAR_API_KEY missing — cannot resolve addresses to FIDs');
   }
 
   const rpcUrl = (env.BASE_RPC_URL as string | undefined) || 'https://base.llamarpc.com';
@@ -183,7 +180,7 @@ async function fetchOwnersAboveThreshold(
 }
 
 async function resolveAddressesToFids(env: Env, addresses: string[]): Promise<number[]> {
-  // Neynar bulk-by-address (350-batch) behind the data-provider router. A hub
-  // has no reverse index, so this stays Neynar-only until we build our own.
+  // Address → FID (350-batch) through the data-provider router: the node's
+  // /v2 layer keeps the reverse index, covering verified and custody addresses.
   return initFarcasterData(env).getFidsByAddresses(addresses);
 }

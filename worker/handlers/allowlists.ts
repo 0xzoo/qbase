@@ -15,7 +15,7 @@ type Env = any;
  * - PUT /api/allowlists/:id - Update allowlist (manual only)
  * - DELETE /api/allowlists/:id - Delete allowlist
  * - POST /api/allowlists/:id/refresh - Refresh besties list
- * - POST /api/allowlists/import/besties - Import besties from Neynar
+ * - POST /api/allowlists/import/besties - Import besties from the follow graph
  */
 export async function handleAllowlistRoutes(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
@@ -116,7 +116,7 @@ export async function handleAllowlistRoutes(request: Request, env: Env): Promise
         return AllowlistGraphHelper.importBesties(env, fid, limit);
       };
 
-      const allowlist = await AllowlistService.refreshFromNeynar(
+      const allowlist = await AllowlistService.refreshBesties(
         env,
         allowlistId,
         userId,
@@ -126,7 +126,7 @@ export async function handleAllowlistRoutes(request: Request, env: Env): Promise
       return Response.json(allowlist);
     }
 
-    // POST /api/allowlists/import/besties - Import besties from Neynar
+    // POST /api/allowlists/import/besties - Import besties from the follow graph
     if (pathParts.length === 4 && pathParts[2] === 'import' && pathParts[3] === 'besties' && request.method === 'POST') {
       const body = await request.json() as {
         fid: number;
@@ -135,7 +135,7 @@ export async function handleAllowlistRoutes(request: Request, env: Env): Promise
         limit?: number;
       };
 
-      // Import besties through the data router (Haatz first, Neynar fallback).
+      // Import besties through the data router (the node's recency ranking).
       // A Farcaster graph op: body.fid is a Farcaster fid (not a person key).
       // TODO(account-root): resolveFidsToUserIds (AllowlistService) still
       // selects a nonexistent `users.id`; after the cutover members should be

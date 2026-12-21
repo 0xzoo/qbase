@@ -64,7 +64,7 @@ import { CA_SLATE_PATH, CA_SLATE_DEV_PATH, handleCaSlateSnap } from './ca-slate'
 import { QUIZZES_PATH, QUIZZES_DEV_PATH, handleQuizzesSnap } from './quizzes-snap';
 import { initCastRouter } from '../services/casting';
 import { getMcCounts, getCheckboxCounts, getScaleCounts, getExistingAnswer } from '../services/AnswerCountService';
-import { getCachedNeynarUser } from '../services/NeynarUserService';
+import { accountStanding } from '../services/StandingService';
 import { initFarcasterData } from '../services/farcaster';
 import { EligibilityService, type EligibilityReason } from '../services/EligibilityService';
 import { getOpenPoll, getPoll, type PollRow } from '../services/PollService';
@@ -112,7 +112,7 @@ function snapJson(body: unknown, init: ResponseInit = {}): Response {
 //   • anything else (no Accept, `*/*`, `text/html`)  → an HTML page with OG
 //     tags + a `Link` header advertising the snap alternate
 //
-// The HTML representation is what link-preview crawlers (Neynar) fetch when a
+// The HTML representation is what link-preview crawlers fetch when a
 // cast embeds the URL. Serving them snap JSON leaves the embed stuck at
 // `_status: PENDING` (nothing to resolve), so clients that render from resolved
 // metadata — including Quorum — drop the embed and show only the bare permalink.
@@ -281,14 +281,14 @@ async function loadQuery(env: Env, queryId: string): Promise<QueryRow | null> {
  * before the cutover, the account id after); `fid` names the Farcaster
  * profile the row is filled from.
  *
- * On first creation, fetches the real profile from Neynar so we don't end up
+ * On first creation, fetches the real profile from the node so we don't end up
  * with placeholder "user-{fid}" display names (see snap.ts historical bug).
  */
 async function ensureUserByFid(env: Env, userKey: number, fid: number): Promise<boolean> {
   const existing = await env.DB.prepare('SELECT fid FROM Users WHERE fid = ?').bind(userKey).first();
   if (existing) return true;
 
-  // Fetch the real profile (Neynar → hub) before creating
+  // Fetch the real profile from the node before creating
   let fname = `user-${fid}`; // fallback if no provider answers
   let displayName: string | null = null;
   let pfpUrl: string | null = null;
@@ -1035,13 +1035,12 @@ async function handleTextSnapAnswer(
     return snapJson(questionToSnap(query, url.origin));
   }
 
-  // Neynar score gate — anonymous text answers require minimum trust score
-  const ANON_SCORE_THRESHOLD = 0.6;
-  const neynarUser = await getCachedNeynarUser(env, fid);
-  const score = neynarUser?.score ?? 0;
-  if (score < ANON_SCORE_THRESHOLD) {
-    console.log(`[Snap/Text] Low score gate: score=${score} < ${ANON_SCORE_THRESHOLD}`);
-    return snapJson(lowScoreSnap(query, url.origin));
+  // Standing gate — anonymous text answers need an established account
+  // (World ID, or a pre-fork account with a follower floor).
+  const standing = await accountStanding(env, fid);
+  if (!standing.ok) {
+    console.log(`[Snap/Text] Standing gate: ${standing.reason}`);
+    return snapJson(lowScoreSnap(query, url.origin, standing.reason === 'unknown'));
   }
 
   // No dedup for text questions — the snap spec can't carry forward text input

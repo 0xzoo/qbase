@@ -9,12 +9,10 @@
 
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { SignInButton, type StatusAPIResponse } from '@farcaster/auth-kit';
-import { fetchAuthNonce } from '../context/auth/fetchAuthNonce';
 import { register, discover, getCurrentPasskey, signLoginChallenge } from '../crypto/passkey';
 import './PasskeySignInModal.css';
 
-type ModalState = 'idle' | 'authenticating' | 'farcaster' | 'registering' | 'success' | 'error';
+type ModalState = 'idle' | 'authenticating' | 'registering' | 'success' | 'error';
 
 interface LoginResponse {
   sessionToken?: string;
@@ -70,7 +68,6 @@ export function PasskeySignInModal() {
   const {
     showPasskeyModal,
     handlePasskeyAuth,
-    handleWebAuth,
     closePasskeyModal,
     user,
     accountMethods,
@@ -422,25 +419,6 @@ export function PasskeySignInModal() {
                       Sign in with Hypersnap
                     </a>
                   )}
-                  <SignInButton
-                    nonce={fetchAuthNonce}
-                    onSuccess={async (res: StatusAPIResponse) => {
-                      if (!handleWebAuth) return;
-                      // Stay open until qbase's session exists: closing on the
-                      // Farcaster callback left a few seconds with no modal and
-                      // no sign-in (prod smoke 2026-09-26).
-                      setState('farcaster');
-                      try {
-                        await handleWebAuth(res);
-                      } finally {
-                        setState('idle');
-                        closePasskeyModal();
-                      }
-                    }}
-                    onError={(error) => {
-                      console.error('[PasskeySignIn] SignInButton error:', error);
-                    }}
-                  />
                   {accountMethods.ethereum && (
                     <button
                       className="passkey-modal-btn-secondary"
@@ -459,14 +437,6 @@ export function PasskeySignInModal() {
                 </div>
               </>
             )}
-          </>
-        )}
-
-        {state === 'farcaster' && (
-          <>
-            <div className="passkey-modal-spinner" />
-            <h2 className="passkey-modal-title">Signing in...</h2>
-            <p className="passkey-modal-subtitle">Finishing your Farcaster sign-in</p>
           </>
         )}
 

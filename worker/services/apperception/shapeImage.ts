@@ -196,7 +196,7 @@ export function buildShapeSvg(
   if (opts?.badge) {
     // Personalize when we know who took it — "{user} is a BUILDER" reads warmer
     // than a bare "BUILDER". Falls back to the badge alone when the username is
-    // unavailable (e.g. a Neynar miss). Usernames are bounded (≤16 chars) so the
+    // unavailable (e.g. a profile miss). Usernames are bounded (≤16 chars) so the
     // single line fits the 1200px canvas at start-anchor.
     const label = opts.user
       ? `${opts.user} is a ${opts.badge.toUpperCase()}`

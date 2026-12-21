@@ -1,11 +1,9 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import './App.css';
 import ScrollToTop from './components/ScrollToTop';
 import DevOnlyRoute from './components/DevOnlyRoute';
 import LoadingAnimation from './components/LoadingAnimation';
-import { AuthKitProvider } from '@farcaster/auth-kit';
-import '@farcaster/auth-kit/styles.css';
 import { AuthProvider } from './context/AuthContext';
 import { SettingsProvider } from './context/SettingsContext';
 
@@ -50,32 +48,25 @@ const ApperceptionResult = lazy(() => import('./pages/ApperceptionResult'));
 const CASlateResult = lazy(() => import('./pages/CASlateResult'));
 const ValuesExport = lazy(() => import('./pages/ValuesExport'));
 const ValuesCompare = lazy(() => import('./pages/ValuesCompare'));
-const ConnectPage = lazy(() => import('./pages/ConnectPage'));
 const SharePage = lazy(() => import('./pages/SharePage'));
 const QuizPage = lazy(() => import('./pages/QuizPage'));
 
 // Dynamic domain based on environment
 // IMPORTANT: Must match server's HOSTNAME env var exactly (no port numbers)
-const domain = typeof window !== 'undefined'
-  ? window.location.hostname  // Use .hostname instead of .host to exclude port
-  : 'qbase.tech';
 
-const siweUri = typeof window !== 'undefined'
-  ? window.location.origin
-  : 'https://qbase.tech';
-
-const config = {
-  rpcUrl: 'https://mainnet.optimism.io',
-  domain,
-  siweUri,
-  relay: 'https://relay.farcaster.xyz',
-  statement: 'Sign in to qbase',
-};
-
+/**
+ * Leave the SPA for a page that is its own document (its own bundle and
+ * Content-Security-Policy): a client-side route change would keep this one's.
+ */
+function DocumentRedirect({ to }: { to: string }) {
+  useEffect(() => {
+    window.location.replace(to);
+  }, [to]);
+  return null;
+}
 
 function App() {
   return (
-    <AuthKitProvider config={config}>
       <AuthProvider>
           <SettingsProvider>
             <PasskeySignInModal />
@@ -132,7 +123,8 @@ function App() {
                     <Route path="/ca-slate/result" element={<CASlateResult />} />
                     <Route path="/values/export" element={<ValuesExport />} />
                     <Route path="/values/compare" element={<ValuesCompare />} />
-                    <Route path="/connect" element={<ConnectPage />} />
+                    {/* Old signer-connect links: the signer is set up on /hypersnap, its own document. */}
+                    <Route path="/connect" element={<DocumentRedirect to="/hypersnap" />} />
                     <Route path="/share" element={<SharePage />} />
                     {/* Browser quiz UI for the three Farcaster snap quizzes. */}
                     <Route path="/quiz/:slug" element={<QuizPage />} />
@@ -165,7 +157,6 @@ function App() {
             </Router>
           </SettingsProvider>
       </AuthProvider>
-    </AuthKitProvider>
   );
 }
 

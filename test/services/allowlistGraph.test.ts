@@ -1,6 +1,6 @@
 /**
  * AllowlistGraphHelper — besties and follow checks through an injected router
- * (Track C card C10): no Neynar key needed, results cached 10 min in KV.
+ * (Track C card C10): read from the node, results cached 10 min in KV.
  */
 
 import { describe, it, expect } from 'vitest';

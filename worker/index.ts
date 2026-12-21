@@ -153,7 +153,7 @@ export default {
       }
       // Auth routes: /api/auth/*
       if (url.pathname.startsWith('/api/auth/')) {
-        const r = await handleAuthRoutes(request, env, ctx);
+        const r = await handleAuthRoutes(request, env);
         if (r) return r;
       }
 

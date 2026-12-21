@@ -31,7 +31,7 @@ const custody = new Map<number, string>([
   [LEGACY_FID, legacy.address.toLowerCase()],
   [NATIVE_FID, native.address.toLowerCase()],
 ]);
-const testEnv = { ...env, HYPERSNAP_ENDPOINT: NODE, HUB_ENDPOINT: NODE, HOSTNAME: 'qbase.tech', FC_DATA_PROVIDER_ORDER: 'hypersnap', NEYNAR_API_KEY: '' };
+const testEnv = { ...env, HYPERSNAP_ENDPOINT: NODE, HUB_ENDPOINT: NODE, HOSTNAME: 'qbase.tech', FC_DATA_PROVIDER_ORDER: 'hypersnap' };
 
 async function call(handler: typeof handleHypersnapRoutes, path: string, init: RequestInit = {}, token?: string) {
   const headers = new Headers(init.headers);

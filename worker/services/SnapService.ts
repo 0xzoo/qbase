@@ -716,23 +716,26 @@ export function lockedSnap(query: QueryRow, lockReason: string, origin: string):
 }
 
 /**
- * Low-score gate scene — shown when a user tries to answer anonymously
- * but their Neynar trust score is below the minimum threshold.
+ * Standing gate scene — shown when a user tries to answer anonymously from
+ * an account that is not established (services/StandingService.ts), or when
+ * the node could not be asked (`retry`).
  */
-export function lowScoreSnap(query: QueryRow, origin: string): SnapResponse {
+export function lowScoreSnap(query: QueryRow, origin: string, retry = false): SnapResponse {
   const elements: Record<string, SnapElement> = {};
   const children: string[] = [];
 
   elements.header = {
     type: 'text',
-    props: { content: '⚠ Account score too low', weight: 'bold', size: 'md' },
+    props: { content: retry ? '⚠ Could not check your account' : '⚠ Account not established yet', weight: 'bold', size: 'md' },
   };
   children.push('header');
 
   elements.detail = {
     type: 'text',
     props: {
-      content: 'Anonymous answers require a minimum trust score. Try answering with your identity, or build up your Farcaster reputation first.',
+      content: retry
+        ? 'Anonymous answers need a quick account check and the network did not respond. Try again in a minute.'
+        : 'Anonymous answers need an established account. Verify with World ID on qbase, or answer with your identity.',
       size: 'sm',
     },
   };

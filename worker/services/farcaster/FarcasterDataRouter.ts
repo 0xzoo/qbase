@@ -2,20 +2,16 @@
  * FarcasterDataRouter — priority-ordered fan-out over FarcasterDataProviders.
  *
  *   getUsers: asks providers in order; each fills the FIDs the previous ones
- *             missed. When the caller passes `need` and the answering provider
- *             `lacks` one of those fields, a later provider that has it is
- *             asked for just those FIDs and the fields are merged in — so a
- *             Hypersnap-first order still gets `pro` from Neynar where a
- *             caller reads it. A provider that throws is logged and skipped.
+ *             missed. A provider that throws is logged and skipped.
  *   getFidsByAddresses: the UNION over every provider that implements it —
- *             a holder-gate snapshot wants the most complete FID set, and
- *             each source indexes addresses slightly differently.
- *   other capabilities (by-username, channel search, besties): first
- *             provider that implements the method and does not throw wins.
+ *             a holder-gate snapshot wants the most complete FID set.
+ *   other capabilities (by-username, channel search, besties, follow edges):
+ *             first provider that implements the method and does not throw
+ *             wins.
  *
- * Order comes from `FC_DATA_PROVIDER_ORDER`; default `hypersnap,neynar,hub`
- * (Zoo, 2026-09-07: depend on Haatz for as much as possible). Set it to
- * `neynar,hypersnap,hub` to put Neynar back in front.
+ * Order comes from `FC_DATA_PROVIDER_ORDER`; default `hypersnap,hub`. Both
+ * providers read qbase's own Hypersnap node and fail over node-to-node
+ * (`HYPERSNAP_FALLBACK_ENDPOINTS`) underneath the provider order.
  */
 
 import {
@@ -24,19 +20,12 @@ import {
   type FarcasterChannel,
   type FarcasterDataProvider,
   type FarcasterUser,
-  type GetUsersOptions,
-  type ProviderOnlyField,
 } from './FarcasterDataProvider';
-import { HYPERSNAP_LACKS, NeynarDataProvider } from './NeynarDataProvider';
+import { HypersnapDataProvider } from './HypersnapDataProvider';
 import { HubDataProvider } from './HubDataProvider';
 import { hypersnapFetch } from '../hypersnapFailover';
 
-export const DEFAULT_PROVIDER_ORDER = 'hypersnap,neynar,hub';
-
-/** Copy one provider-only field between users without widening either type. */
-function copyField<K extends ProviderOnlyField>(target: FarcasterUser, source: FarcasterUser, field: K): void {
-  target[field] = source[field];
-}
+export const DEFAULT_PROVIDER_ORDER = 'hypersnap,hub';
 
 export class FarcasterDataRouter {
   private providers: FarcasterDataProvider[];
@@ -49,40 +38,14 @@ export class FarcasterDataRouter {
     return this.providers.map(p => p.name);
   }
 
-  async getUsers(fids: number[], opts?: GetUsersOptions): Promise<FarcasterUser[]> {
+  async getUsers(fids: number[]): Promise<FarcasterUser[]> {
     let remaining = Array.from(new Set(fids.filter(f => Number.isInteger(f) && f > 0)));
     const found = new Map<number, FarcasterUser>();
-    /** FIDs whose answering provider lacks a needed field → fields still wanted. */
-    const wanting = new Map<number, Set<ProviderOnlyField>>();
-    const need = opts?.need ?? [];
-
-    for (let i = 0; i < this.providers.length; i++) {
-      const p = this.providers[i];
-      const enrich = need.length
-        ? Array.from(wanting.entries()).filter(([, f]) => Array.from(f).some(x => !p.lacks?.has(x))).map(([fid]) => fid)
-        : [];
-      if (remaining.length === 0 && enrich.length === 0) break;
-      const ask = Array.from(new Set([...remaining, ...enrich]));
-      if (ask.length === 0) continue;
+    for (const p of this.providers) {
+      if (remaining.length === 0) break;
       try {
-        const users = await p.getUsers(ask, opts);
-        for (const u of users) {
-          const existing = found.get(u.fid);
-          if (!existing) {
-            found.set(u.fid, u);
-            const missing = need.filter(f => p.lacks?.has(f));
-            if (missing.length) wanting.set(u.fid, new Set(missing));
-          } else {
-            // Enrichment: copy only the fields the first answer lacked.
-            const want = wanting.get(u.fid);
-            if (!want) continue;
-            for (const f of Array.from(want)) {
-              if (p.lacks?.has(f)) continue;
-              if (u[f] !== undefined) copyField(existing, u, f);
-              want.delete(f);
-            }
-            if (want.size === 0) wanting.delete(u.fid);
-          }
+        for (const u of await p.getUsers(remaining)) {
+          if (!found.has(u.fid)) found.set(u.fid, u);
         }
         remaining = remaining.filter(f => !found.has(f));
       } catch (err) {
@@ -92,9 +55,34 @@ export class FarcasterDataRouter {
     return Array.from(found.values());
   }
 
-  async getUser(fid: number, opts?: GetUsersOptions): Promise<FarcasterUser | null> {
-    const users = await this.getUsers([fid], opts);
+  async getUser(fid: number): Promise<FarcasterUser | null> {
+    const users = await this.getUsers([fid]);
     return users.find(u => u.fid === fid) ?? null;
+  }
+
+  /**
+   * One account, telling "the node does not hold it" (null) apart from "the
+   * node could not be asked" (throws). `getUser` folds both into null, which
+   * is right for display and wrong for a decision about the person.
+   *
+   * Null only when every provider answered and none has the account: a FID
+   * that is not on Hypersnap (a Farcaster account registered after the fork).
+   */
+  async findUser(fid: number): Promise<FarcasterUser | null> {
+    let lastErr: unknown = null;
+    let failed = 0;
+    for (const p of this.providers) {
+      try {
+        const user = (await p.getUsers([fid])).find(u => u.fid === fid);
+        if (user) return user;
+      } catch (err) {
+        failed++;
+        lastErr = err;
+        console.warn(`[FarcasterData] ${p.name}.getUsers failed: ${(err as Error)?.message ?? err}`);
+      }
+    }
+    if (failed > 0 || this.providers.length === 0) throw lastErr ?? new NoProviderError('getUsers');
+    return null;
   }
 
   /** `pfp_url` for a FID, or null. The most common question the app asks. */
@@ -102,22 +90,11 @@ export class FarcasterDataRouter {
     return (await this.getUser(fid))?.pfp_url ?? null;
   }
 
-  /**
-   * Exact username lookup from the first capable provider. With `need`, fields
-   * that provider lacks are enriched from the others (one extra lookup by FID).
-   */
-  async getUserByUsername(username: string, opts?: Pick<GetUsersOptions, 'need'>): Promise<FarcasterUser | null> {
+  /** Exact username lookup from the first capable provider. */
+  async getUserByUsername(username: string): Promise<FarcasterUser | null> {
     // `return await` (not bare `return`): workerd flags a promise that rejects
     // before the async wrapper adopts it as an unhandled rejection.
-    const user = await this.first('getUserByUsername', p => p.getUserByUsername!(username), null);
-    if (!user || !opts?.need?.length) return user;
-    const answered = this.providers.find(p => p.name === user.provider);
-    const missing = opts.need.filter(f => answered?.lacks?.has(f));
-    if (missing.length === 0) return user;
-    const enriched = await this.getUsers([user.fid], { need: missing });
-    const extra = enriched.find(u => u.fid === user.fid);
-    if (extra) for (const f of missing) if (extra[f] !== undefined) copyField(user, extra, f);
-    return user;
+    return await this.first('getUserByUsername', p => p.getUserByUsername!(username), null);
   }
 
   /** Union of every provider's answer; throws only if all of them fail. */
@@ -149,17 +126,9 @@ export class FarcasterDataRouter {
     return await this.first('getBestFriends', p => p.getBestFriends!(fid, limit));
   }
 
-  /**
-   * Follow edges between two FIDs. Protocol data (the hub's link messages)
-   * beats Neynar's computed viewer_context, so the bare-hub provider is asked
-   * first whatever the configured order; Neynar is the fallback.
-   */
+  /** Follow edges between two FIDs, from the hub's link messages. */
   async getRelationship(fid: number, targetFid: number): Promise<Relationship> {
-    const hubFirst = [
-      ...this.providers.filter(p => p.name === 'hub'),
-      ...this.providers.filter(p => p.name !== 'hub'),
-    ];
-    return await this.first('getRelationship', p => p.getRelationship!(fid, targetFid), undefined, hubFirst);
+    return await this.first('getRelationship', p => p.getRelationship!(fid, targetFid));
   }
 
   /**
@@ -171,11 +140,10 @@ export class FarcasterDataRouter {
     capability: keyof FarcasterDataProvider,
     fn: (p: FarcasterDataProvider) => Promise<T>,
     fallback?: T,
-    providers: FarcasterDataProvider[] = this.providers,
   ): Promise<T> {
     let lastErr: unknown = null;
     let tried = 0;
-    for (const p of providers) {
+    for (const p of this.providers) {
       if (typeof p[capability] !== 'function') continue;
       tried++;
       try {
@@ -196,8 +164,6 @@ export class FarcasterDataRouter {
 // ---------------------------------------------------------------------------
 
 export interface InitFarcasterDataOptions {
-  /** Use a different Neynar key than `env.NEYNAR_API_KEY` (Q's agent key). */
-  neynarApiKey?: string;
   fetchImpl?: typeof fetch;
 }
 
@@ -206,14 +172,14 @@ type Env = any;
 
 /**
  * Build the router from env. Order: `FC_DATA_PROVIDER_ORDER` (comma list of
- * `hypersnap` / `neynar` / `hub`), default `hypersnap,neynar,hub`.
- *   hypersnap — Neynar-compatible `/v2/farcaster` API at `HYPERSNAP_ENDPOINT`
- *               (falls back to `HUB_ENDPOINT`), keyless. Our node hs1; requests
- *               fail over to `HYPERSNAP_FALLBACK_ENDPOINTS` (Haatz).
- *   neynar    — `api.neynar.com` with `NEYNAR_API_KEY`.
- *   hub       — bare hub `/v1/*` API at `HUB_ENDPOINT` (profiles only).
- * A provider whose config is missing is skipped. Throws when nothing is
- * configured — every deployment must be able to resolve a FID to a profile.
+ * `hypersnap` / `hub`), default `hypersnap,hub`.
+ *   hypersnap — the node's `/v2/farcaster` API at `HYPERSNAP_ENDPOINT` (falls
+ *               back to `HUB_ENDPOINT`), keyless.
+ *   hub       — the node's bare `/v1/*` API at `HUB_ENDPOINT`: profiles and
+ *               follow edges when the `/v2` layer is down or missing.
+ * Requests fail over to `HYPERSNAP_FALLBACK_ENDPOINTS`. A provider whose
+ * config is missing is skipped. Throws when nothing is configured — every
+ * deployment must be able to resolve a FID to a profile.
  */
 export function initFarcasterData(env: Env, opts: InitFarcasterDataOptions = {}): FarcasterDataRouter {
   const order = String(env?.FC_DATA_PROVIDER_ORDER ?? DEFAULT_PROVIDER_ORDER)
@@ -221,32 +187,25 @@ export function initFarcasterData(env: Env, opts: InitFarcasterDataOptions = {})
     .map(s => s.trim().toLowerCase())
     .filter(Boolean);
   const providers: FarcasterDataProvider[] = [];
-  // Node-to-node failover sits under the provider order: a provider only
-  // "fails" (and the router moves on to Neynar) when every node did.
   const nodeFetch = opts.fetchImpl ?? hypersnapFetch(env ?? {});
   for (const name of order) {
     if (name === 'hypersnap') {
       const endpoint: string | undefined = env?.HYPERSNAP_ENDPOINT ?? env?.HUB_ENDPOINT;
       if (endpoint) {
-        providers.push(new NeynarDataProvider({
-          name: 'hypersnap',
+        providers.push(new HypersnapDataProvider({
           baseUrl: `${String(endpoint).replace(/\/$/, '')}/v2/farcaster`,
-          lacks: HYPERSNAP_LACKS,
           fetchImpl: nodeFetch,
         }));
       }
-    } else if (name === 'neynar') {
-      const apiKey = opts.neynarApiKey ?? env?.NEYNAR_API_KEY;
-      if (apiKey) providers.push(new NeynarDataProvider({ apiKey, fetchImpl: opts.fetchImpl }));
     } else if (name === 'hub') {
-      const hubEndpoint = env?.HUB_ENDPOINT;
+      const hubEndpoint: string | undefined = env?.HUB_ENDPOINT ?? env?.HYPERSNAP_ENDPOINT;
       if (hubEndpoint) providers.push(new HubDataProvider({ hubEndpoint, fetchImpl: nodeFetch }));
     } else {
       console.warn(`[FarcasterData] unknown provider "${name}" in FC_DATA_PROVIDER_ORDER`);
     }
   }
   if (providers.length === 0) {
-    throw new Error('No Farcaster data providers configured. Set HYPERSNAP_ENDPOINT / HUB_ENDPOINT and/or NEYNAR_API_KEY.');
+    throw new Error('No Farcaster data providers configured. Set HYPERSNAP_ENDPOINT / HUB_ENDPOINT.');
   }
   return new FarcasterDataRouter(providers);
 }

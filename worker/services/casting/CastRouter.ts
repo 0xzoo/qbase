@@ -4,20 +4,20 @@
  * Replaces the if/else branching in farcaster.ts with a priority-ordered
  * provider list. The first provider that canPublish() wins.
  *
- * Priority:
- *   1. HypersnapCastProvider  (a person's own gasless signer on Hypersnap)
- *   2. SnapchainCastProvider  (bots, when SNAPCHAIN_HUB_ENDPOINT is set)
- *   3. NeynarCastProvider     (fallback — grandfathered Neynar signers, bots)
+ * One provider today: HypersnapCastProvider (qbase's node: a bot's own key,
+ * or the gasless signer a person authorised at /hypersnap). Hypersnap is the
+ * only network qbase writes to.
+ *
+ * Every key is one qbase holds itself. An account with no key here cannot be
+ * cast for: the route answers "no signer" and the client offers /hypersnap.
  *
  * Adding a new provider = add it to the list + register in initCastRouter().
  * No route handler changes needed.
  */
 
 import type { CastProvider, CastPayload, CastResult } from './CastProvider';
-import { NeynarCastProvider } from './NeynarCastProvider';
-import { SnapchainCastProvider, snapchainSignerLookup } from './SnapchainCastProvider';
 import { HypersnapCastProvider } from './HypersnapCastProvider';
-import { userHubSignerLookup } from './hubSignerLookup';
+import { hubSignerLookup } from './hubSignerLookup';
 import { signerState } from '../hypersnap/GaslessSignerService';
 
 // ---------------------------------------------------------------------------
@@ -37,11 +37,10 @@ export class CastRouter {
    * Publish a cast using the first available provider.
    *
    * If fallbackToNext is true (default), tries the next provider on failure.
-   * This gives resilience — if Snapchain hub is down, Neynar catches it.
+   * Node-to-node failover already happens inside each provider.
    *
    * If false, throws immediately on the first provider's failure.
-   * Use false when you want strict provider pinning (e.g. "this user MUST
-   * go through Snapchain").
+   * Use false when you want strict provider pinning.
    */
   async publish(payload: CastPayload, env: any): Promise<CastResult> {
     const errors: Array<{ provider: string; error: string }> = [];
@@ -103,37 +102,19 @@ export class CastRouter {
 export function initCastRouter(env: any): CastRouter {
   const providers: CastProvider[] = [];
 
-  // 1. Hypersnap — a person's own signer. People only: the bot accounts keep
-  //    their existing path below until a bot cast through hs1 has been seen
-  //    to reach the Snapchain side.
-  if (env.HYPERSNAP_ENDPOINT) {
+  // 1. Hypersnap — bots sign with their own keys (wrangler secrets), people
+  //    with the signer they authorised by a gasless KEY_ADD.
+  if (env.HYPERSNAP_ENDPOINT || env.HUB_ENDPOINT) {
     providers.push(
       new HypersnapCastProvider({
-        signerLookup: userHubSignerLookup,
+        signerLookup: hubSignerLookup,
         onSignerRejected: (fid, e) => signerState(e, fid),
       })
     );
   }
 
-  // 2. Snapchain — bot accounts with a Snapchain-registered key.
-  //    Uses FarcasterHubWriter + Snapchain hub endpoint.
-  const snapchainEndpoint = env.SNAPCHAIN_HUB_ENDPOINT;
-  if (snapchainEndpoint) {
-    providers.push(
-      new SnapchainCastProvider({
-        hubEndpoint: snapchainEndpoint,
-        signerLookup: snapchainSignerLookup,
-      })
-    );
-  }
-
-  // 3. Neynar — fallback for grandfathered signers.
-  if (env.NEYNAR_API_KEY) {
-    providers.push(new NeynarCastProvider());
-  }
-
   if (providers.length === 0) {
-    throw new Error('No cast providers configured. Set HYPERSNAP_ENDPOINT, SNAPCHAIN_HUB_ENDPOINT or NEYNAR_API_KEY.');
+    throw new Error('No cast providers configured. Set HYPERSNAP_ENDPOINT.');
   }
 
   return new CastRouter(providers, { fallbackToNext: true });

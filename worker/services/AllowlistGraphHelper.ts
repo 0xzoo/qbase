@@ -1,12 +1,10 @@
 /**
  * Social-graph helpers for allowlists: besties, follower / following /
- * mutual checks. Every read goes through the Farcaster data router (Haatz
- * first, Neynar as fallback — Track C card C10); nothing here is pinned to
- * Neynar any more.
+ * mutual checks. Every read goes through the data router, i.e. qbase's own
+ * node.
  *
- * Besties: Haatz ranks `user/best_friends` by mutual-follow recency, Neynar by
- * affinity. Recency is accepted (plan C10); an in-house ranking from
- * `linksByFid` + the reply graph can replace it once the own node is up (C3).
+ * Besties: the node ranks `user/best_friends` by mutual-follow recency. An
+ * in-house ranking from `linksByFid` + the reply graph can replace it (C3).
  */
 
 import { initFarcasterData, type FarcasterDataRouter } from './farcaster';

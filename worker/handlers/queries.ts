@@ -40,7 +40,7 @@ async function postQueryToFarcaster(
   options: string[] | undefined,
   isAnonymous: boolean,
   realCoinerFid: number | undefined,
-  _channelId?: string,  // kept for backward compat; unused since Neynar removal
+  _channelId?: string,  // kept for backward compat; unused
   includeEmbed?: boolean,
   pollId?: string | null,
 ): Promise<{ castWarning?: string }> {
@@ -92,7 +92,7 @@ async function postQueryToFarcaster(
     }
 
     if (isAnonymous) {
-      // Cast from anon bot via Hypersnap hub protocol (no Neynar dependency)
+      // Cast from the anon bot with its own key, straight to the node
       console.log(`[Farcaster Cast] Attempting anonymous cast with Hypersnap`);
 
       const anonSignerKey: string | undefined = env.ANON_SIGNER_KEY;
@@ -145,7 +145,7 @@ async function postQueryToFarcaster(
         if (pollId) await setPollCastHash(env.DB, pollId, result.hash);
       }
     } else {
-      // User casting via CastRouter (Snapchain → Neynar fallback)
+      // User casting via CastRouter (the person's own signer on Hypersnap)
       if (!realCoinerFid) {
         console.warn(`[Farcaster Cast] No coiner FID, skipping user cast for query ${queryId}`);
       } else {
@@ -561,7 +561,7 @@ export async function handleCreateQuery(request: Request, env: Env, ctx?: Execut
     }
 
     // ── Holder snapshot (wave eligibility gate) ──
-    // Heavy onchain + Neynar work; runs before QP deduction so a snapshot
+    // Heavy onchain + node work; runs before QP deduction so a snapshot
     // failure doesn't leave the user charged. WaveService reuses a prior
     // wave's snapshot when the gate params match (resnapshot forces a fresh one).
     let resolvedGate: ResolvedGate | null = null;

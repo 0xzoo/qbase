@@ -5,8 +5,6 @@ import { useNavigate, Link } from 'react-router-dom';
 import { ChevronLeft, X, Sun, Moon, User, Key, Plus, LogOut, Bell, Settings, Fingerprint, ClipboardList, Inbox } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { openHandlePicker } from '../lib/handlePrompt';
-import { SignInButton, type StatusAPIResponse } from '@farcaster/auth-kit';
-import { fetchAuthNonce } from '../context/auth/fetchAuthNonce';
 import { getCurrentPasskey } from '../crypto/passkey';
 
 import './Header.css';
@@ -30,7 +28,6 @@ const Header: React.FC<HeaderProps> = ({ showBack, backLabel = 'Back', onBack, t
     isMiniApp,
     miniAppAdded,
     addMiniApp,
-    handleWebAuth,
     loginWithPasskey,
     handle,
   } = useAuth();
@@ -324,19 +321,15 @@ const Header: React.FC<HeaderProps> = ({ showBack, backLabel = 'Back', onBack, t
             )}
           </div>
         ) : isMiniApp ? (
-          <div style={{ display: 'inline-block' }}>
-            <SignInButton
-              nonce={fetchAuthNonce}
-              onSuccess={(res: StatusAPIResponse) => {
-                if (handleWebAuth) {
-                  handleWebAuth(res);
-                }
-              }}
-              onError={(error) => {
-                console.error('[Header] SignInButton error:', error);
-              }}
-            />
-          </div>
+          // In a Farcaster client the host signs the person in (Quick Auth).
+          <button
+            className="sign-in-btn"
+            onClick={() => login()}
+            title="Sign in"
+          >
+            <Key size={18} />
+            <span>Sign in</span>
+          </button>
         ) : (
           <button
             className="sign-in-btn"

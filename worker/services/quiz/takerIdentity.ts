@@ -4,7 +4,7 @@
  *
  *  - `fid`: the taker's Farcaster fid. The quiz session blobs (KV + sealed
  *    answers) are keyed and sealed by it for their short life, and it drives
- *    every Farcaster operation (Neynar gate, verified addresses for airdrops).
+ *    every Farcaster operation (identity gate, verified addresses for airdrops).
  *    0 for a web taker signed in with an account that has no Farcaster fid
  *    (possible only after the cutover).
  *  - the person key (`userKey`): what durable rows carry (quiz_completions,

@@ -86,7 +86,7 @@ Each tier is described in more detail under [Privacy & trust model](#-privacy--t
 - Yarn 4.10.3+
 - Cloudflare account (D1, KV, R2, Vectorize, Durable Objects, Workers AI)
 - A Quilibrium QStorage bucket for encrypted Private/Allowlist blobs
-- Neynar account for Farcaster API access
+- A Hypersnap node to read from and write to (`HYPERSNAP_ENDPOINT`; a public one works for development)
 
 ### Installation
 
@@ -236,7 +236,7 @@ implied:
 Three auth modes, all with single-source-of-truth identity in `src/context/AuthContext.tsx`:
 
 - **Farcaster MiniApp**: Quick Auth with JWT tokens (asymmetric verification, automatic in Warpcast)
-- **Web SIWF**: Sign-In with Farcaster via AuthKit; server issues a single-use nonce and exchanges (message, signature, nonce) for a session token
+- **Sign in with Hypersnap** (web): a SIWE message signed by the account's custody address at `/hypersnap` (browser wallet, or the recovery phrase signed in the tab and never sent), checked against qbase's own node. No Farcaster relay and no Optimism RPC; Sign in with Farcaster was removed
 - **Quilibrium Passkey**: native WebAuthn + Ed448 keypair; login challenge-response is verified server-side against the registered public key. The local Ed448 private key is wrapped via the WebAuthn PRF extension on browsers that support it (Chrome/Edge ≥ 132, Safari ≥ 18)
 
 ## 🛠️ Tech Stack
@@ -244,8 +244,8 @@ Three auth modes, all with single-source-of-truth identity in `src/context/AuthC
 - **Frontend**: React 19, TypeScript, Vite + SWC, Tailwind, React Router v7, react-query, framer-motion
 - **Backend**: Cloudflare Workers, D1 (SQLite), KV, R2, Vectorize, Durable Objects, Workers AI (`@cf/baai/bge-base-en-v1.5`)
 - **Encryption**: AES-256-GCM envelope encryption (`SecretBox`) for the Secret/Allowlist tiers, KEK held in a Worker secret; Ed448 (`@noble/curves`) for passkey identity
-- **Authentication**: Farcaster Quick Auth, Farcaster AuthKit (SIWF), native WebAuthn for passkey
-- **Farcaster integration**: Neynar API + Farcaster Hub (`HUB_ENDPOINT`) for signer attestation
+- **Authentication**: Farcaster Quick Auth (mini app), Sign in with Hypersnap, Sign-In with Ethereum, World ID, native WebAuthn for passkey
+- **Farcaster integration**: a Hypersnap node (`HYPERSNAP_ENDPOINT` / `HUB_ENDPOINT`) for reads, writes and signer attestation; no third-party API
 
 ## 📚 Documentation
 

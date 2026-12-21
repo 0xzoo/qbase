@@ -49,7 +49,7 @@ const mockEnv = {
       }),
     }),
   },
-  NEYNAR_API_KEY: 'mock-key',
+  HYPERSNAP_ENDPOINT: 'https://hs1.qbase.tech',
 };
 
 async function testUserCreation() {

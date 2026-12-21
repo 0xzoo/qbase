@@ -98,7 +98,7 @@ const AllowlistManager: React.FC<AllowlistManagerProps> = ({ apiBaseUrl = '/api'
     setMembers(members.filter(m => m !== memberToRemove));
   };
 
-  const handleImportFromNeynar = async () => {
+  const handleImportBesties = async () => {
     if (!name.trim()) {
       alert('Please enter a name for the allowlist first');
       return;
@@ -384,7 +384,7 @@ const AllowlistManager: React.FC<AllowlistManagerProps> = ({ apiBaseUrl = '/api'
 
               <button
                 className="import-btn"
-                onClick={handleImportFromNeynar}
+                onClick={handleImportBesties}
                 disabled={importing}
               >
                 {importing ? 'Importing...' : 'Import from Farcaster'}

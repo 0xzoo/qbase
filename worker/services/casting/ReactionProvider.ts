@@ -1,10 +1,9 @@
 /**
  * ReactionProvider — abstract interface for likes / recasts on Farcaster.
  *
- * Mirrors CastProvider (Track C card C6). Implementations:
- *   - HubReactionProvider     (hub protocol via FarcasterHubWriter — bots and,
- *                              from card C7, users with a hub signer)
- *   - NeynarReactionProvider  (Neynar REST — grandfathered Neynar user signers)
+ * Mirrors CastProvider. Implementation:
+ *   - HubReactionProvider  (hub protocol via FarcasterHubWriter — bots, and
+ *                           people with a signer authorised at /hypersnap)
  *
  * Route handlers call ReactionRouter.add() / remove() instead of branching on
  * provider type.
@@ -21,7 +20,7 @@ export interface ReactionPayload {
 }
 
 export interface ReactionResult {
-  /** Reaction message hash when the provider returns one (hub); undefined for Neynar. */
+  /** Reaction message hash, when the provider returns one. */
   hash?: string;
   /** Which provider actually published this reaction */
   provider: string;

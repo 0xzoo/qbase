@@ -46,20 +46,11 @@ WORLD_RP_ID="rp_YOUR_RP_ID"
 WORLD_ENVIRONMENT="sandbox"
 WORLD_RP_SIGNING_KEY="YOUR_32_BYTE_HEX_KEY"
 
-# --- Farcaster / Neynar ----------------------------------------------------
-NEYNAR_API_KEY="YOUR_NEYNAR_API_KEY"
-NEYNAR_CLIENT_ID="YOUR_NEYNAR_CLIENT_ID"
-NEYNAR_SECRET="YOUR_NEYNAR_SECRET"
-NEYNAR_MANAGER_SIGNER="YOUR_NEYNAR_SIGNER_UUID"
-NEYNAR_ANON_BOT_API_KEY="YOUR_ANON_BOT_NEYNAR_KEY"
-NEYNAR_ANON_BOT_SIGNER_UUID="YOUR_ANON_BOT_SIGNER_UUID"
-QGENT_NEYNAR_API_KEY="YOUR_AGENT_NEYNAR_KEY"
-QGENT_SIGNER_UUID="YOUR_AGENT_SIGNER_UUID"
-SPONSOR_SIGNER="YOUR_SPONSOR_SIGNER_UUID"
-
 # --- Farcaster signers (self-managed Ed25519) ------------------------------
-# Registered directly against each account's custody wallet on Optimism's
-# KeyGateway, one per bot account. scripts/register-anon-signer.ts does this.
+# One per bot account, authorised by the account's custody wallet: a gasless
+# KEY_ADD on Hypersnap (scripts/register-bot-signer.ts), or on Optimism's
+# KeyGateway (scripts/register-anon-signer.ts). People's own signers are not
+# here: they are sealed in D1 (user_signers) when authorised at /hypersnap.
 ANON_SIGNER_KEY="0xYOUR_ED25519_PRIVATE_KEY"
 QGENT_SIGNER_KEY="0xYOUR_ED25519_PRIVATE_KEY"
 QLAUDE_SIGNER_KEY="0xYOUR_ED25519_PRIVATE_KEY"
@@ -69,7 +60,6 @@ POLLS_SIGNER_KEY="0xYOUR_ED25519_PRIVATE_KEY"
 
 # --- Webhook HMAC secrets --------------------------------------------------
 HYPERSNAP_WEBHOOK_SECRET="YOUR_HMAC_SECRET"
-QGENT_WEBHOOK_SECRET="YOUR_HMAC_SECRET"
 
 # --- Admin -----------------------------------------------------------------
 QBASE_ADMIN_SECRET="YOUR_RANDOM_ADMIN_SECRET"

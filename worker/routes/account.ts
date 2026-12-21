@@ -8,14 +8,15 @@
  *   GET    /api/auth/world/callback              IdP redirect target → back to the app with a session (or linked)
  *   GET    /api/account/credentials              the signed-in account's sign-in methods
  *   DELETE /api/account/credentials/:kind/:value remove one (not the last, not Farcaster)
- *   POST   /api/account/link/farcaster           { message, signature, nonce } (SIWF) → link a fid
+ *
+ * A Farcaster / Hypersnap account is linked at /hypersnap
+ * (POST /api/auth/hypersnap/verify with link, routes/hypersnap.ts).
  *
  * All of it is refused (503 accounts_not_ready) until the account cutover has
  * run: before it there is no key for a person without a fid.
  */
 
 import { RateLimitService } from '../services/RateLimitService';
-import { AuthService } from '../services/AuthService';
 import { requireFlexibleAuth } from '../middleware/auth';
 import {
   isRewritten, accountForCredential, createAccount, touchCredential, linkCredential, unlinkCredential,
@@ -24,7 +25,6 @@ import {
 import { issueNonce, verifySiwe, SiweError } from '../services/accounts/SiweLogin';
 import { worldConfig, startWorldLogin, finishWorldLogin, WorldLoginError } from '../services/accounts/WorldLogin';
 import { seedHandle } from '../services/accounts/HandleService';
-import { initFarcasterData } from '../services/farcaster';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Env = any;
@@ -176,26 +176,6 @@ export async function handleAccountRoutes(request: Request, env: Env): Promise<R
       if (!KINDS.includes(kind)) return Response.json({ error: 'unknown_kind' }, { status: 400 });
       await unlinkCredential(env, auth.accountId, kind, decodeURIComponent(del[2]));
       return Response.json({ removed: `${kind}` });
-    }
-    if (pathname === '/api/account/link/farcaster' && method === 'POST') {
-      const limited = await rateGate(request, env, 'auth:link:farcaster', 10);
-      if (limited) return limited;
-      const body = await request.json().catch(() => ({})) as { message?: string; signature?: `0x${string}`; nonce?: string };
-      if (!body.message || !body.signature || !body.nonce) return Response.json({ error: 'invalid_request' }, { status: 400 });
-      const nonceKey = `siwf_nonce:${body.nonce}`;
-      if (!(await env.KV_USER_PROFILES.get(nonceKey))) return Response.json({ error: 'nonce_expired' }, { status: 401 });
-      await env.KV_USER_PROFILES.delete(nonceKey);
-      const r = await AuthService.fromEnv(env, request.url).verifySIWFMessage({ message: body.message, signature: body.signature, nonce: body.nonce });
-      if (!r.success || !r.fid) return Response.json({ error: r.error || 'invalid_credentials' }, { status: 401 });
-      await linkCredential(env, auth.accountId, 'farcaster', r.fid);
-      // An account without a handle takes its fname (when free); one that has a handle keeps it.
-      try {
-        const fcUser = await initFarcasterData(env).getUser(r.fid);
-        if (fcUser?.username) await seedHandle(env, auth.accountId, fcUser.username);
-      } catch (err) {
-        console.warn('[account] fname lookup after link failed:', err);
-      }
-      return Response.json({ linked: 'farcaster', fid: r.fid });
     }
     return Response.json({ error: 'not_found' }, { status: 404 });
   } catch (e) {

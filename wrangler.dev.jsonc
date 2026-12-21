@@ -16,7 +16,6 @@
 	"vars": {
 		"QGENT_FID": "975961",
 		"QBASE_FID": "272012",
-		"SPONSOR_SIGNER": "true",
 		"QQ_CONTRACT_ADDRESS": "0x7d39833d9d5baa835ba19e964e4ba114521ccfe4",
 		"HOSTNAME": "qbase-dev.z00.workers.dev",
 		"BARTLET_AIRDROP_ENABLED": "0",

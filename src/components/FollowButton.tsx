@@ -20,7 +20,7 @@ import './FollowButton.css';
 interface FollowButtonProps {
   /** The FID of the user to follow/unfollow */
   targetFid: number;
-  /** Whether we're initially following this user */
+  /** Whether we're following this user, when the caller already knows. Omitted: the button asks /api/follows/check. */
   initialFollowing?: boolean;
   /** Button size */
   size?: 'sm' | 'md' | 'lg';
@@ -34,14 +34,14 @@ interface FollowButtonProps {
 
 export const FollowButton: React.FC<FollowButtonProps> = ({
   targetFid,
-  initialFollowing = false,
+  initialFollowing,
   size = 'md',
   className = '',
   onFollowChange,
   onError,
 }) => {
   const { isAuthenticated, accountId, fid: farcasterFid } = useAuth();
-  const [isFollowing, setIsFollowing] = useState(initialFollowing);
+  const [isFollowing, setIsFollowing] = useState(initialFollowing ?? false);
   const [isLoading, setIsLoading] = useState(false);
   const [isHovering, setIsHovering] = useState(false);
   const [initialStateChecked, setInitialStateChecked] = useState(false);
@@ -84,7 +84,7 @@ export const FollowButton: React.FC<FollowButtonProps> = ({
   }, [initialFollowing]);
 
   // Don't show button if viewing own profile. targetFid is a Farcaster fid
-  // (the only caller is the Neynar-backed ProfilePage).
+  // (the only caller is ProfilePage).
   // TODO(account-root): follows are stored by person key; the server must map
   // `target` (a Farcaster fid) to its account, or this prop becomes an account id.
   if (farcasterFid != null && farcasterFid === targetFid) {

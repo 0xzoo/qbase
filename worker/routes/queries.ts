@@ -136,7 +136,7 @@ export async function handleQueriesRoutes(request: Request, env: Env, ctx?: Cont
 
     // POST /api/queries/:id/like - Like or unlike a question (requires auth + Farcaster signer).
     // Question likes are Farcaster reactions on the question's cast — published through
-    // the ReactionRouter (hub signer first, grandfathered Neynar signer as fallback), then
+    // the ReactionRouter (the person's own signer on Hypersnap), then
     // mirrored into farcaster_reactions for fast reads.
     const queryLikeMatch = url.pathname.match(/^\/api\/queries\/([a-zA-Z0-9_-]+)\/like$/);
     if (queryLikeMatch && request.method === "POST") {
@@ -181,7 +181,7 @@ export async function handleQueriesRoutes(request: Request, env: Env, ctx?: Cont
 
         if (!(await reactions.canReact(auth.fid, env))) {
           return Response.json(
-            { error: 'Connect your Farcaster account to like questions.', needsSigner: true },
+            { error: 'Connect your account to like questions.', needsSigner: true },
             { status: 403 }
           );
         }
@@ -300,7 +300,7 @@ export async function handleQueriesRoutes(request: Request, env: Env, ctx?: Cont
         }
 
         // 3. Verify the cast's author via Hypersnap. Hub propagation lags a fresh
-        //    cast, so retry a few times (mirrors /api/farcaster/signer/connect).
+        //    cast, so retry a few times.
         //    On persistent lookup failure, accept and record — a user can only
         //    attach to their own question, so the worst case is a wrong hash on
         //    their own row.
@@ -435,8 +435,8 @@ export async function handleQueriesRoutes(request: Request, env: Env, ctx?: Cont
               // Use the reply count from Hypersnap
               farcasterRepliesCount = replies.length;
             }
-          } catch (neynarError) {
-            console.error('Error fetching Farcaster replies count:', neynarError);
+          } catch (repliesError) {
+            console.error('Error fetching Farcaster replies count:', repliesError);
             // Continue without Farcaster replies if API fails
           }
         }

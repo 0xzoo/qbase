@@ -15,7 +15,7 @@ type Env = any;
 
 /**
  * Ensure a Farcaster user's profile row exists, creating if necessary.
- * Also syncs Pro subscription status from Neynar on each call.
+ * Refreshes the name and picture from the node on each call.
  *
  * The profile row is keyed by the person key (the fid before the account
  * cutover, the account id after; docs/specs/account-root.md); the Farcaster
@@ -41,26 +41,20 @@ export async function ensureUserExists(
       console.log(`[AUTO-CREATE] User with FID ${fid} not found, fetching profile...`);
     }
 
-    // Fetch the profile (Neynar → hub); pro status is a Neynar-only field.
-    // We do this on every login to keep pro status fresh.
+    // Fetch the profile from the node. Pro subscription status is not
+    // protocol data and has no source any more: `Users.pro_status` keeps
+    // whatever it last held and is never set for a new account.
     let fname = username;
     let displayName: string | undefined;
     let pfpUrl: string | undefined;
-    let proStatus: 'subscribed' | 'unsubscribed' | undefined;
-    let proExpiresAt: string | undefined;
 
     try {
-      // `need: ['pro']` — pro status is Neynar-only; the router enriches it when Haatz answered first.
-      const fcUser = await initFarcasterData(env).getUser(fid, { need: ['pro'] });
+      const fcUser = await initFarcasterData(env).getUser(fid);
       if (fcUser) {
         fname = fname || fcUser.username;
         displayName = fcUser.display_name;
         pfpUrl = fcUser.pfp_url;
-        if (fcUser.pro) {
-          proStatus = fcUser.pro.status;
-          proExpiresAt = fcUser.pro.expires_at;
-        }
-        console.log(`[AUTO-CREATE] Fetched profile for ${fname} (pro: ${proStatus || 'none'}, via ${fcUser.provider})`);
+        console.log(`[AUTO-CREATE] Fetched profile for ${fname} (via ${fcUser.provider})`);
       }
     } catch (error) {
       console.error('[AUTO-CREATE] Failed to fetch profile:', error);
@@ -72,14 +66,12 @@ export async function ensureUserExists(
       console.warn(`[AUTO-CREATE] Using fallback username: ${fname}`);
     }
     
-    // Create or update user (upsert always updates pro status)
+    // Create or update the profile row
     user = await UserService.upsert(env, {
       fid: key,
       fname,
       displayName,
       pfpUrl,
-      proStatus,
-      proExpiresAt,
     });
     
     if (isNewUser) {

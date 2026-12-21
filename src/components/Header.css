@@ -167,42 +167,6 @@
   z-index: 11;
 }
 
-/* Auth Kit Sign In Button Styling (header only; the sign-in modal styles its own) */
-.header-right .fc-authkit-signin-button button {
-  border-radius: 8px !important;
-  border: none !important;
-  padding: 6px 12px !important;
-  background: var(--primary-color, #8b5cf6) !important;
-  color: white !important;
-  font-weight: 500 !important;
-  font-size: 14px !important;
-  cursor: pointer !important;
-  transition: opacity 0.2s !important;
-  display: flex !important;
-  align-items: center !important;
-  gap: 8px !important;
-}
-
-.header-right .fc-authkit-signin-button button:hover {
-  opacity: 0.9 !important;
-}
-
-.header-right .fc-authkit-signin-button button:active {
-  opacity: 0.8 !important;
-}
-
-.header-right .fc-authkit-signin-button button svg {
-  width: 18px !important;
-  height: 18px !important;
-}
-
-.header-right .fc-authkit-signin-button button span {
-  color: white !important;
-  font-weight: 500 !important;
-  font-size: 14px !important;
-  margin-left: 2px !important;
-}
-
 .user-menu-container {
   position: relative;
 }
@@ -298,27 +262,6 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
-}
-
-/* Override Farcaster SignInButton styles to match user-pill */
-.header-right button[class*="fc-authkit"] {
-  background-color: transparent !important;
-  border: none !important;
-  border-radius: 20px !important;
-  padding: 4px 12px !important;
-  font-size: 14px !important;
-  font-weight: 600 !important;
-  font-family: inherit !important;
-  color: var(--qbase-text) !important;
-  height: auto !important;
-  min-height: unset !important;
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.header-right button[class*="fc-authkit"]:hover {
-  transform: scale(1.02);
-  opacity: 0.9;
 }
 
 @media (max-width: 799px) {

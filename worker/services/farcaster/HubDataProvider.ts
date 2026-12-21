@@ -1,17 +1,16 @@
 /**
  * HubDataProvider — a Farcaster hub's HTTP API as a FarcasterDataProvider.
  *
- * Talks to `HUB_ENDPOINT` (Haatz today, our own node when C2 lands). A hub
- * holds the protocol's own data, so it can answer:
+ * Talks to `HUB_ENDPOINT` (qbase's own node). A hub holds the protocol's own
+ * data, so it can answer:
  *   GET /v1/userDataByFid?fid=          username, display, pfp, bio
  *   GET /v1/verificationsByFid?fid=     verified ETH/SOL addresses
  *   GET /v1/userNameProofByName?name=   fname → FID
  *   GET /v1/linkById?fid=&target_fid=&link_type=follow   one follow edge
  *
- * It cannot answer anything Neynar computes off-protocol: score, pro,
- * follower counts (needs a full-graph index), address → FID (reverse index),
- * channel search, best friends. Those capabilities are left unimplemented so
- * the router falls through to a provider that has them.
+ * It cannot answer what needs an index over the whole graph: follower
+ * counts, address → FID, channel search, best friends. Those capabilities
+ * are left unimplemented so the router uses a provider that has them.
  */
 
 import type { FarcasterDataProvider, FarcasterUser, Relationship } from './FarcasterDataProvider';

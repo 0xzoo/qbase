@@ -12,7 +12,7 @@
     "imageUrl": "https://qbase.tech/image.png",
     "splashImageUrl": "https://qbase.tech/splash.png",
     "splashBackgroundColor": "#ffffff",
-    "webhookUrl": "https://qbase.tech/webhooks/neynar",
+    "webhookUrl": "https://qbase.tech/webhooks/miniapp",
     "subtitle": "ask and answer",
     "description": "build your own knowledge base with social q and a",
     "screenshotUrls": [],

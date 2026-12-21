@@ -16,7 +16,7 @@
  * 4. Return every model's full text + cast hashes so the caller can persist
  *    them (`council_responses`)
  *
- * Track C card C5: no Neynar on this path.
+ * Every write here goes to qbase's own node.
  */
 
 import { DurableObject } from "cloudflare:workers";

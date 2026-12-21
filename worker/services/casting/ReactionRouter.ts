@@ -1,18 +1,16 @@
 /**
  * ReactionRouter — selects and dispatches to the right ReactionProvider.
  *
- * Mirror of CastRouter for likes / recasts (Track C card C6). Priority:
- *   1. HubReactionProvider     (bots; users from card C7)
- *   2. NeynarReactionProvider  (grandfathered Neynar user signers)
+ * Mirror of CastRouter for likes / recasts. One provider today:
+ *   1. HubReactionProvider  (qbase's node: bot keys, and the gasless signer
+ *                            a person authorised at /hypersnap)
  *
  * The first provider whose canReact() is true handles the reaction; on
- * failure the next one is tried, so a hub hiccup for a user who also has a
- * Neynar signer still lands the like.
+ * failure the next one, if any, is tried.
  */
 
 import type { ReactionPayload, ReactionProvider, ReactionResult } from './ReactionProvider';
 import { HubReactionProvider } from './HubReactionProvider';
-import { NeynarReactionProvider } from './NeynarReactionProvider';
 import { hubSignerLookup } from './hubSignerLookup';
 import { hypersnapFetch } from '../hypersnapFailover';
 
@@ -68,7 +66,7 @@ export class ReactionRouter {
 
 /**
  * Initialize the ReactionRouter with the current provider stack.
- * Hub first (HYPERSNAP_ENDPOINT, else HUB_ENDPOINT), Neynar as fallback.
+ * The node at HUB_ENDPOINT (else HYPERSNAP_ENDPOINT), with node failover.
  */
 export function initReactionRouter(env: any): ReactionRouter {
   const providers: ReactionProvider[] = [];
@@ -78,12 +76,8 @@ export function initReactionRouter(env: any): ReactionRouter {
     providers.push(new HubReactionProvider({ hubEndpoint, signerLookup: hubSignerLookup, fetchImpl: hypersnapFetch(env) }));
   }
 
-  if (env.NEYNAR_API_KEY) {
-    providers.push(new NeynarReactionProvider());
-  }
-
   if (providers.length === 0) {
-    throw new Error('No reaction providers configured. Set HUB_ENDPOINT or NEYNAR_API_KEY.');
+    throw new Error('No reaction providers configured. Set HUB_ENDPOINT.');
   }
 
   return new ReactionRouter(providers);

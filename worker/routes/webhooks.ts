@@ -2,10 +2,12 @@
  * Webhooks Routes
  *
  * Handles:
- * - POST /webhooks/neynar    — Farcaster mini-app lifecycle events. Manifest
+ * - POST /webhooks/miniapp   — mini-app lifecycle events. The manifest's
  *     `webhookUrl` points directly at this URL, so events arrive as JFS-signed
- *     messages (`{header, payload, signature}`) from the Farcaster client, not
- *     as Neynar-relayed HMAC envelopes. Verification = Ed25519 over the
+ *     messages (`{header, payload, signature}`) from the client itself.
+ *     (`/webhooks/neynar` is the same handler under the path older manifests
+ *     named; clients that cached one keep posting there.) Verification =
+ *     Ed25519 over the
  *     base64url-encoded `${header}.${payload}` against the user's app signer
  *     key, then a Farcaster Hub lookup to confirm the key is registered to the
  *     claimed FID. Hub response is cached in KV (1h positive / 5min negative)
@@ -25,13 +27,19 @@ type Env = any;
 const EMBED_HOST_DEFAULT = 'qbase.tech';
 const EMBED_PATH_PREFIX = '/q/';
 const DEDUPE_TTL_SECONDS = 60 * 60 * 24; // 24h — webhook replays past this are harmless re-ingest
+/**
+ * The path the mini-app manifest named before 2026-12: the events were always
+ * sent by the client, never relayed, but the path carried a vendor's name.
+ * Kept as an alias because clients cache the manifest.
+ */
+const LEGACY_MINIAPP_PATH = '/webhooks/neynar';
 
 export async function handleWebhookRoutes(request: Request, env: Env): Promise<Response | null> {
   const url = new URL(request.url);
   const pathname = url.pathname;
 
-  if (pathname === '/webhooks/neynar' && request.method === 'POST') {
-    return handleNeynarMiniapp(request, env);
+  if ((pathname === '/webhooks/miniapp' || pathname === LEGACY_MINIAPP_PATH) && request.method === 'POST') {
+    return handleMiniappLifecycle(request, env);
   }
 
   if (pathname === '/webhooks/hypersnap' && request.method === 'POST') {
@@ -42,10 +50,10 @@ export async function handleWebhookRoutes(request: Request, env: Env): Promise<R
 }
 
 // ---------------------------------------------------------------------------
-// Neynar miniapp lifecycle (unchanged)
+// Mini-app lifecycle
 // ---------------------------------------------------------------------------
 
-async function handleNeynarMiniapp(request: Request, env: Env): Promise<Response> {
+async function handleMiniappLifecycle(request: Request, env: Env): Promise<Response> {
   let body: { header?: string; payload?: string; signature?: string };
   try {
     body = await request.json();
@@ -89,10 +97,10 @@ async function handleNeynarMiniapp(request: Request, env: Env): Promise<Response
   try {
     sigValid = ed25519.verify(signature, message, publicKey);
   } catch (err) {
-    console.warn('[Webhook/Neynar] ed25519.verify threw:', err);
+    console.warn('[Webhook/Miniapp] ed25519.verify threw:', err);
   }
   if (!sigValid) {
-    console.warn(`[Webhook/Neynar] Signature invalid for fid=${fid}`);
+    console.warn(`[Webhook/Miniapp] Signature invalid for fid=${fid}`);
     return new Response('Bad signature', { status: 401 });
   }
 
@@ -100,7 +108,7 @@ async function handleNeynarMiniapp(request: Request, env: Env): Promise<Response
   // via the Farcaster key registry (Hub).
   const authorized = await isFidSigner(env, fid, headerObj.key);
   if (!authorized) {
-    console.warn(`[Webhook/Neynar] Key ${headerObj.key.substring(0, 14)}… not registered to FID ${fid}`);
+    console.warn(`[Webhook/Miniapp] Key ${headerObj.key.substring(0, 14)}… not registered to FID ${fid}`);
     return new Response('Key not authorized', { status: 401 });
   }
 
@@ -108,7 +116,7 @@ async function handleNeynarMiniapp(request: Request, env: Env): Promise<Response
   // Accept both the modern (miniapp_*) and any older (frame_*, miniapp.*) names
   // so a Farcaster client that has not yet rotated naming still wires up.
   const event = payloadObj.event;
-  console.log(`[Webhook/Neynar] event=${event} fid=${fid}`);
+  console.log(`[Webhook/Miniapp] event=${event} fid=${fid}`);
   switch (event) {
     case 'miniapp_added':
     case 'frame_added':
@@ -133,7 +141,7 @@ async function handleNeynarMiniapp(request: Request, env: Env): Promise<Response
       await env.KV_USER_PROFILES.put(`notifications_enabled:${fid}`, 'false');
       break;
     default:
-      console.log(`[Webhook/Neynar] Ignored unknown event type: ${event}`);
+      console.log(`[Webhook/Miniapp] Ignored unknown event type: ${event}`);
   }
   return Response.json({ success: true });
 }
@@ -157,7 +165,7 @@ export async function isFidSigner(env: Env, fid: number, keyHexInput: string): P
 
   const hub: string | undefined = env.HUB_ENDPOINT;
   if (!hub) {
-    console.error('[Webhook/Neynar] HUB_ENDPOINT not configured — cannot verify signer');
+    console.error('[Webhook/Miniapp] HUB_ENDPOINT not configured — cannot verify signer');
     return false;
   }
 
@@ -178,7 +186,7 @@ export async function isFidSigner(env: Env, fid: number, keyHexInput: string): P
       // Any other 400 is a request we built wrong: do not cache it as a miss.
       const body = await res.text().catch(() => '');
       if (!/not\s*found/i.test(body)) {
-        console.warn(`[Webhook/Neynar] Hub signer lookup 400 for fid=${fid}: ${body.slice(0, 160)}`);
+        console.warn(`[Webhook/Miniapp] Hub signer lookup 400 for fid=${fid}: ${body.slice(0, 160)}`);
         return false;
       }
       active = false;
@@ -187,12 +195,12 @@ export async function isFidSigner(env: Env, fid: number, keyHexInput: string): P
       if (legacy === null) return false;
       active = legacy;
     } else {
-      console.warn(`[Webhook/Neynar] Hub signer lookup ${res.status} for fid=${fid}`);
+      console.warn(`[Webhook/Miniapp] Hub signer lookup ${res.status} for fid=${fid}`);
       // Don't cache transient failures — let the next request retry.
       return false;
     }
   } catch (err) {
-    console.error('[Webhook/Neynar] Hub signer lookup threw:', err);
+    console.error('[Webhook/Miniapp] Hub signer lookup threw:', err);
     return false;
   }
 
@@ -218,7 +226,7 @@ async function onChainSignerActive(
 ): Promise<boolean | null> {
   const res = await nodeFetch(`${base}/v1/onChainSignersByFid?fid=${fid}`);
   if (!res.ok) {
-    console.warn(`[Webhook/Neynar] Hub on-chain signer lookup ${res.status} for fid=${fid}`);
+    console.warn(`[Webhook/Miniapp] Hub on-chain signer lookup ${res.status} for fid=${fid}`);
     return null;
   }
   const data = await res.json() as {
@@ -343,6 +351,13 @@ async function onCastCreated(event: CastCreatedEvent, env: Env): Promise<void> {
     console.log('[Webhook/Hypersnap] Council summon on parent', cast.parent_hash);
     await dispatchCouncil(cast, env);
     return;
+  }
+
+  // A cast that mentions Q and is not a council summon is addressed to Q.
+  // Off unless Q_MENTION_REPLIES is "1": Q answering strangers in public is
+  // switched on deliberately, not by a deploy.
+  if (env.Q_MENTION_REPLIES === '1' && mentionsQ(cast, env)) {
+    await forwardMentionToQ(cast, env);
   }
 
   const parentHash = cast.parent_hash ?? null;
@@ -510,6 +525,48 @@ function timingSafeEqualHex(a: string, b: string): boolean {
   return diff === 0;
 }
 
+/** True when the delivery names Q among the cast's mentions. */
+export function mentionsQ(cast: CastPayload, env: Env): boolean {
+  const qFid = Number(env.QGENT_FID) || 975961;
+  const fids = [
+    ...(cast.mentioned_fids ?? []),
+    ...(cast.mentioned_profiles ?? []).map(p => p?.fid),
+  ];
+  return cast.author?.fid !== qFid && fids.some(f => parseFid(f) === qFid);
+}
+
+/**
+ * Hand a mention to Q's durable object. The node's signature on the delivery
+ * was checked by handleHypersnap; the object takes it on the admin secret,
+ * which nothing outside the worker holds.
+ */
+async function forwardMentionToQ(cast: CastPayload, env: Env): Promise<void> {
+  if (!env.QGENT || !env.QGENT_ADMIN_SECRET) {
+    console.warn('[Webhook/Hypersnap] Q mention not forwarded: QGENT binding or QGENT_ADMIN_SECRET missing');
+    return;
+  }
+  try {
+    const stub = env.QGENT.get(env.QGENT.idFromName('Q'));
+    const res = await stub.fetch(new Request('https://internal/mention', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${env.QGENT_ADMIN_SECRET}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'cast.created',
+        data: {
+          hash: cast.hash,
+          parent_hash: cast.parent_hash ?? null,
+          author: { fid: cast.author.fid, username: cast.author.username, display_name: cast.author.display_name },
+          text: cast.text ?? '',
+          mentioned_profiles: [{ fid: Number(env.QGENT_FID) || 975961 }],
+        },
+      }),
+    }));
+    console.log(`[Webhook/Hypersnap] Q mention ${cast.hash} → ${res.status}`);
+  } catch (e) {
+    console.error('[Webhook/Hypersnap] Q mention forward failed:', e);
+  }
+}
+
 /**
  * Detect an oracle-council summon: a reply ("@qgent council …") to a question cast.
  * This webhook is subscribed to @qgent mentions only (mentioned_fids:[975961]), and
@@ -621,6 +678,7 @@ async function replyAsQ(
 interface CastAuthor {
   fid: number;
   username?: string;
+  display_name?: string;
 }
 
 interface CastEmbed {
@@ -635,6 +693,9 @@ interface CastPayload {
   parent_hash?: string | null;
   embeds?: CastEmbed[];
   timestamp?: string;
+  /** How a mention arrives depends on the node release: bare FIDs or profile stubs. */
+  mentioned_fids?: Array<number | string>;
+  mentioned_profiles?: Array<{ fid?: number | string }>;
 }
 
 interface CastCreatedEvent {

@@ -14,7 +14,7 @@ export interface AuthResult {
    * quiz_completions.user_id, Users.fid, …): the fid before the account
    * cutover, the account id after (docs/specs/account-root.md). Use this for
    * anything that is "this person's row"; use `fid` only for Farcaster
-   * operations (signers, casts, hub/Neynar lookups).
+   * operations (signers, casts, node lookups).
    */
   userKey?: number;
   /** The account id, once the cutover has run. */
@@ -43,7 +43,6 @@ export interface AuthRateLimitResult {
  * Supports multiple authentication methods:
  * 1. JWT (MiniApp) - Authorization: Bearer <jwt>
  * 2. Session token (Web) - Authorization: Bearer <session>
- * 3. SIWF (Web, single-use) - X-FC-Message, X-FC-Signature, X-FC-Nonce headers
  * 
  * @param request - The incoming request
  * @param env - Cloudflare Worker environment bindings
@@ -144,31 +143,6 @@ async function authenticateCredentials(request: Request, env: Env): Promise<Auth
         console.warn('[Auth] Session lookup failed:', error);
       }
     }
-  }
-  
-  // Fall back to SIWF authentication (single-use)
-  const message = request.headers.get('X-FC-Message');
-  const signature = request.headers.get('X-FC-Signature');
-  const nonce = request.headers.get('X-FC-Nonce');
-  
-  if (message && signature && nonce) {
-    const siwfResult = await authService.verifySIWFMessage({
-      message,
-      signature,
-      nonce
-    });
-    
-    if (siwfResult.success) {
-      return {
-        authenticated: true,
-        fid: siwfResult.fid
-      };
-    }
-    
-    return {
-      authenticated: false,
-      error: siwfResult.error || 'SIWF verification failed'
-    };
   }
   
   return {

@@ -31,7 +31,8 @@ import { ownsSession, sessionUserKey, webTaker } from '../services/quiz/takerIde
 import { userKeyForFid } from '../services/accounts/AccountService';
 import { BARTLET_LENGTH, bartletQuestions } from '../services/bartlet/questions';
 import { freeTierResult, paidTierResult } from '../services/bartlet/scoring';
-import { runAirdrop, fetchNeynarUser, pickRecipientAddress, type AirdropOutcome } from '../services/bartlet/airdrop';
+import { runAirdrop, pickRecipientAddress, type AirdropOutcome } from '../services/bartlet/airdrop';
+import { initFarcasterData } from '../services/farcaster';
 import { createQuizCompletion, completionSummary } from './quiz-completions';
 import { AuthService } from '../services/AuthService';
 import { requireFlexibleAuth } from '../middleware/auth';
@@ -427,12 +428,12 @@ export async function handleBartletApi(
       return jsonResponse({ paid: paidTierResult(session.answers) });
     }
 
-    // Resolve user's wallet address from FID via Neynar
-    const neynarUser = await fetchNeynarUser(env, auth.fid);
-    if (!neynarUser) {
+    // Resolve the user's wallet address from their FID on the node
+    const profile = await initFarcasterData(env).getUser(auth.fid).catch(() => null);
+    if (!profile) {
       return jsonResponse({ error: 'Could not resolve user address' }, 500);
     }
-    const userAddress = pickRecipientAddress(neynarUser);
+    const userAddress = pickRecipientAddress(profile);
     if (!userAddress) {
       return jsonResponse({ error: 'No verified address found for this FID' }, 400);
     }

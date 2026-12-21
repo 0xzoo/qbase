@@ -73,7 +73,7 @@ export class BetaWhitelistService {
   /**
    * Add multiple FIDs to the whitelist in bulk
    * @param fidList - Comma-separated list of FIDs
-   * @param fetchUsername - Optional function to fetch username from Neynar
+   * @param fetchUsername - Optional function to fetch the username from the node
    */
   static async addBulkToWhitelist(
     env: Env,

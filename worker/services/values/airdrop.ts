@@ -1,6 +1,6 @@
 // values — airdrop config + thin wrapper around the shared quizAirdrop
-// pipeline. Same shape as bartlet/airdrop.ts: 4.42M $QQ per user, Neynar
-// score ≥ 0.9, 1000-slot cohort cap. Data flows through the shared
+// pipeline. Same shape as bartlet/airdrop.ts: 4.42M $QQ per user, World ID
+// on the account, 1000-slot cohort cap. Data flows through the shared
 // quiz_airdrops + quiz_cohort_counters tables (quiz_id='values').
 //
 // Tokenomics rationale: same amount as bartlet so the two airdrops compose
@@ -20,7 +20,6 @@ import {
 type Env = any;
 
 const VALUES_AIRDROP_AMOUNT_TOKENS = '4420000';
-const VALUES_NEYNAR_SCORE_THRESHOLD = 0.9;
 const VALUES_COHORT_CAP = 1000;
 
 export type { AirdropOutcome };
@@ -38,7 +37,6 @@ export async function runValuesAirdrop(
       quizId: 'values',
       enabled: ctx.env.VALUES_AIRDROP_ENABLED === '1',
       amountTokens: VALUES_AIRDROP_AMOUNT_TOKENS,
-      neynarScoreThreshold: VALUES_NEYNAR_SCORE_THRESHOLD,
       cohortCap: VALUES_COHORT_CAP,
     },
     { fid: ctx.fid, sid: ctx.sid },

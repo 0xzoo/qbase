@@ -438,7 +438,7 @@ const AirdropBadge: React.FC<{ airdrop: AirdropInfo }> = ({ airdrop }) => {
     case 'not_eligible':
       return (
         <div className="values-airdrop">
-          airdrop skipped — neynar score below 0.9 threshold.
+          airdrop skipped — this account is not verified with World ID.
         </div>
       );
     case 'error':

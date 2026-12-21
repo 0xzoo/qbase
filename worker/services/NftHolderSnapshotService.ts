@@ -6,7 +6,7 @@
  *
  * Pipeline:
  *   1. Alchemy `getOwnersForContract` (paginated) → unique holder addresses
- *   2. Neynar `bulk-by-address` (350-batch) → FIDs for verified addresses
+ *   2. the node's `bulk-by-address` (350-batch) → FIDs for verified addresses
  *   3. Dedupe FIDs (one FID can hold across multiple verified addresses)
  *
  * v0 LIMITS:
@@ -47,7 +47,7 @@ type Env = any;
 
 /**
  * Take a snapshot of NFT holders → FIDs. Throws on hard cap exceedance,
- * Alchemy/Neynar failures, or invalid input. Caller is responsible for
+ * Alchemy/node failures, or invalid input. Caller is responsible for
  * surfacing errors to the user — never write a partial snapshot.
  */
 export async function snapshotNftHolders(
@@ -62,9 +62,6 @@ export async function snapshotNftHolders(
   }
   if (!env.ALCHEMY_API_KEY) {
     throw new Error('ALCHEMY_API_KEY missing — cannot run NFT snapshot');
-  }
-  if (!env.NEYNAR_API_KEY) {
-    throw new Error('NEYNAR_API_KEY missing — cannot resolve addresses to FIDs');
   }
 
   const holderAddresses = await fetchAllOwners(env, contract);
@@ -118,7 +115,7 @@ async function fetchAllOwners(env: Env, contract: string): Promise<string[]> {
 }
 
 async function resolveAddressesToFids(env: Env, addresses: string[]): Promise<number[]> {
-  // Neynar bulk-by-address (350-batch) behind the data-provider router. A hub
-  // has no reverse index, so this stays Neynar-only until we build our own.
+  // Address → FID (350-batch) through the data-provider router: the node's
+  // /v2 layer keeps the reverse index, covering verified and custody addresses.
   return initFarcasterData(env).getFidsByAddresses(addresses);
 }

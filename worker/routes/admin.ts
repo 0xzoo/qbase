@@ -80,7 +80,7 @@ export async function handleAdminRoutes(request: Request, env: Env): Promise<Res
 
     // POST /api/admin/beta-whitelist - Add user(s) to whitelist
     // Body: { fid?: number, fids?: string (comma-separated), fname?: string, notes?: string }
-    // Automatically fetches username from Neynar if not provided
+    // Automatically fetches username from the node if not provided
     if (pathname === "/api/admin/beta-whitelist" && request.method === "POST") {
       try {
         const body = await request.json() as {
@@ -119,7 +119,7 @@ export async function handleAdminRoutes(request: Request, env: Env): Promise<Res
 
         // Single add if fid provided
         if (body.fid) {
-          // Fetch username from Neynar if not provided
+          // Fetch username from the node if not provided
           let fname = body.fname;
           if (!fname) {
             fname = await fetchUsername(body.fid);

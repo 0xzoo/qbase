@@ -2,18 +2,16 @@
  * Auth API Routes
  * 
  * Handles:
- * - POST /api/auth/session - SIWF session creation
  * - POST /api/auth/passkey/register - Register a new passkey user + credential
  * - POST /api/auth/passkey/login - Login with existing passkey (Ed448 challenge/response)
  * - GET /api/auth/passkey/challenge - Get a server-issued challenge for login
  * - GET /api/auth/passkey/user - Get current passkey user info (requires auth)
  */
 
-import { AuthService } from '../services/AuthService';
 import { requireFlexibleAuth } from '../middleware/auth';
 import { RateLimitService } from '../services/RateLimitService';
 import { initFarcasterData } from '../services/farcaster';
-import { AccountError, userKeyForFid, userKeyForPasskey } from '../services/accounts/AccountService';
+import { AccountError, userKeyForPasskey } from '../services/accounts/AccountService';
 import { seedHandle } from '../services/accounts/HandleService';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -41,148 +39,20 @@ async function rateGate(
 }
 
 /**
- * Refresh user avatar in KV cache
- * Called at session start to keep avatars fresh without constant API calls
- * Strategy: Refresh avatar when user logs in (every ~7 days), cache for 24 hours between refreshes
- */
-async function refreshUserAvatar(env: Env, fid: number): Promise<void> {
-  const cacheKey = `user_pfp:${fid}`;
-
-  try {
-    // Fetch fresh avatar through the data provider stack (Neynar → hub)
-    const avatarUrl = await initFarcasterData(env).getAvatarUrl(fid);
-
-    if (avatarUrl) {
-      // Cache for 24 hours
-      await env.KV_USER_PROFILES.put(cacheKey, avatarUrl, {
-        expirationTtl: 86400 // 24 hours
-      });
-      console.log(`[AUTH] ✅ Refreshed avatar for FID ${fid}`);
-    } else {
-      console.warn(`[AUTH] No avatar resolved for FID ${fid}`);
-    }
-  } catch (error) {
-    console.error(`[AUTH] Error refreshing avatar for FID ${fid}:`, error);
-    // Don't throw - avatar refresh is non-critical
-  }
-}
-
-/**
  * Handle auth-related API routes
  */
 export async function handleAuthRoutes(
   request: Request,
   env: Env,
-  ctx?: { waitUntil: (p: Promise<any>) => void }
 ): Promise<Response | null> {
   const url = new URL(request.url);
   const pathname = url.pathname;
 
-  // GET /api/auth/nonce - Generate a single-use nonce for SIWF.
-  // Stored in KV with a 10min TTL so /api/auth/session can confirm the
-  // signed message references a nonce we actually issued. SIWF library
-  // already binds the nonce into the signature; this layer adds replay
-  // protection by consuming the nonce on first redeem.
-  if (pathname === "/api/auth/nonce" && request.method === "GET") {
-    const limited = await rateGate(request, env, 'auth:nonce', 60);
-    if (limited) return limited;
-    const nonce = crypto.randomUUID().replace(/-/g, '');
-    try {
-      await env.KV_USER_PROFILES.put(`siwf_nonce:${nonce}`, '1', { expirationTtl: 600 });
-    } catch (err) {
-      console.error('[AUTH] Failed to persist nonce:', err);
-      return Response.json({ error: 'Failed to issue nonce' }, { status: 500 });
-    }
-    return Response.json({ nonce });
-  }
-
-  // POST /api/auth/session - Exchange SIWF credentials for a session token.
-  // Body: { message, signature, nonce }
-  // Single-use nonce: must have been issued by /api/auth/nonce within the
-  // last 10 minutes and not yet redeemed. Consumed (deleted) before
-  // verification so a failed signature still burns the nonce — prevents a
-  // slow brute-force replaying many candidate signatures against one nonce.
-  if (pathname === "/api/auth/session" && request.method === "POST") {
-    const limited = await rateGate(request, env, 'auth:session', 10);
-    if (limited) return limited;
-    try {
-      const body = await request.json() as {
-        message: string;
-        signature: string;
-        nonce: string;
-      };
-
-      console.log(`[AUTH] Session creation request - nonce: ${body.nonce.substring(0, 8)}...`);
-
-      // Consume the nonce. If it's not in KV (never issued, expired, or
-      // already redeemed), reject. KV is eventually consistent, so two
-      // concurrent redeems of the same legitimate request can both pass —
-      // acceptable here because both come from the same client with the
-      // same signature.
-      const nonceKey = `siwf_nonce:${body.nonce}`;
-      const nonceMarker = await env.KV_USER_PROFILES.get(nonceKey);
-      if (!nonceMarker) {
-        console.warn(`[AUTH] Session rejected — unknown or used nonce ${body.nonce.substring(0, 8)}...`);
-        return Response.json({ error: 'Nonce expired or already used' }, { status: 401 });
-      }
-      await env.KV_USER_PROFILES.delete(nonceKey);
-
-      // Verify SIWF credentials
-      const authService = AuthService.fromEnv(env, request.url);
-      const result = await authService.verifySIWFMessage({
-        message: body.message,
-        signature: body.signature,
-        nonce: body.nonce,
-      });
-
-      if (!result.success || !result.fid) {
-        console.error(`[AUTH] Session creation failed for nonce ${body.nonce.substring(0, 8)}...: ${result.error}`);
-        return Response.json(
-          { error: result.error || 'Invalid credentials' },
-          { status: 401 }
-        );
-      }
-
-      // Create a session token (valid for 7 days)
-      const sessionToken = crypto.randomUUID();
-      const expiresAt = Date.now() + (7 * 24 * 60 * 60 * 1000); // 7 days
-
-      // Store session in KV
-      await env.KV_USER_PROFILES.put(
-        `session:${sessionToken}`,
-        JSON.stringify({ fid: result.fid, expiresAt }),
-        { expirationTtl: 7 * 24 * 60 * 60 } // 7 days
-      );
-
-      console.log(`[AUTH] ✅ Created session for FID ${result.fid}`);
-
-      // Refresh avatar at session start (background task)
-      // This keeps avatars fresh without constant API calls
-      if (ctx?.waitUntil) {
-        ctx.waitUntil(refreshUserAvatar(env, result.fid));
-      } else {
-        refreshUserAvatar(env, result.fid).catch(err => {
-          console.error(`[AUTH] Avatar refresh failed for FID ${result.fid}:`, err);
-        });
-      }
-
-      return Response.json({
-        sessionToken,
-        account_id: await userKeyForFid(env, result.fid).catch((err) => {
-          console.warn('[AUTH] account resolution failed at session start:', err);
-          return null;
-        }),
-        fid: result.fid,
-        expiresAt,
-      });
-    } catch (e) {
-      console.error("[AUTH] Error creating session:", e);
-      return Response.json(
-        { error: 'Failed to create session' },
-        { status: 500 }
-      );
-    }
-  }
+  // Sign in with Farcaster (GET /api/auth/nonce, POST /api/auth/session) is
+  // gone: it went through Farcaster's relay and an Optimism RPC, and Hypersnap
+  // is the identity now. The web signs in at /hypersnap (POST
+  // /api/auth/hypersnap/verify, routes/hypersnap.ts); sessions it issued
+  // before keep working until they expire.
 
   // POST /api/auth/passkey/register - Register a new passkey user + credential
   if (pathname === "/api/auth/passkey/register" && request.method === "POST") {
@@ -208,7 +78,7 @@ export async function handleAuthRoutes(
         );
       }
 
-      // If FID provided, seed profile from Neynar at registration time (one-time)
+      // If FID provided, seed profile from the node at registration time (one-time)
       let seedFname: string | undefined;
       let seedPfpUrl: string | undefined;
       let seedDisplayName = body.displayName;

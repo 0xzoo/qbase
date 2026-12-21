@@ -5,7 +5,6 @@ import { apiClient } from '../lib/apiClient';
 import { useFarcasterMiniAppAuth, resetMiniAppStatusFetched } from './auth/useFarcasterMiniAppAuth';
 import { usePasskeyAuth } from './auth/usePasskeyAuth';
 import { useAccountAuth, type AccountMethods } from './auth/useAccountAuth';
-import { useFarcasterWebAuth } from './auth/useFarcasterWebAuth';
 import type { User } from './auth/types';
 
 interface AuthContextType {
@@ -36,11 +35,6 @@ interface AuthContextType {
   setUserData: (userData: Partial<User>) => void;
   getAuthToken: () => string | null;
   addMiniApp: () => Promise<void>;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  handleWebAuth: (res: any) => Promise<void>;
-  authUrl: string | undefined;
-  isAuthPolling: boolean;
-  cancelAuth: () => void;
   showPasskeyModal: boolean;
   loginWithPasskey: () => void;
   handlePasskeyAuth: (address: string, sessionToken: string, fid?: number | null, displayName?: string, pfpUrl?: string | null) => void;
@@ -83,8 +77,8 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const { isMiniApp, miniAppAdded, notificationsEnabled, addMiniApp } =
     useFarcasterMiniAppAuth({ setUser, setIsLoading, user });
 
-  // fetchOwnProfileRef bridges the forward reference: registerUser /
-  // exchangeSiwfForSession need to call fetchOwnProfile, but
+  // fetchOwnProfileRef bridges the forward reference: the sign-in hooks
+  // need to call fetchOwnProfile, but
   // fetchOwnProfileInternal depends on getAuthToken (which depends on
   // user, which depends on the hooks below). The ref is wired by the
   // useEffect at the bottom.
@@ -131,22 +125,6 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }
   }, []);
 
-  const {
-    login: webLogin,
-    logout: webLogout,
-    cancelAuth,
-    handleWebAuth,
-    authUrl,
-    isAuthPolling,
-    clearSessionExchangeMutex,
-  } = useFarcasterWebAuth({
-    isMiniApp,
-    user,
-    setUser,
-    registerUser,
-    fetchOwnProfile: passkeyFetchOwnProfile,
-  });
-
   // Persist user to localStorage whenever it changes
   useEffect(() => {
     if (user) {
@@ -188,9 +166,8 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         }
       });
       resetMiniAppStatusFetched();
-      clearSessionExchangeMutex();
     });
-  }, [clearSessionExchangeMutex]);
+  }, []);
 
   // Restore session from localStorage on mount (web only — miniapp gets
   // restored via Quick Auth in useFarcasterMiniAppAuth).
@@ -214,7 +191,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   }, [isMiniApp, isLoading, user]);
 
   // Guard against double-click → double Quick-Auth on the miniapp branch.
-  // The web branch has its own equivalent guard inside useFarcasterWebAuth.
+  // On the web, signing in is the modal: Hypersnap, passkey, Ethereum, World ID.
   const miniAppAuthInFlight = useRef(false);
   const login = useCallback(async () => {
     if (isMiniApp) {
@@ -244,18 +221,23 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         miniAppAuthInFlight.current = false;
       }
     } else {
-      await webLogin();
+      loginWithPasskey();
     }
-  }, [isMiniApp, registerUser, webLogin]);
+  }, [isMiniApp, registerUser, loginWithPasskey]);
 
   const logout = useCallback(() => {
     if (isMiniApp) {
       setUser(null);
       resetMiniAppStatusFetched();
     } else {
-      webLogout();
       setUser(null);
       localStorage.removeItem('fc_user');
+      // What the retired Farcaster sign-in widget cached in this browser.
+      Object.keys(localStorage).forEach(key => {
+        if (key.startsWith('fc.') || key.startsWith('@farcaster')) {
+          localStorage.removeItem(key);
+        }
+      });
       localStorage.removeItem('passkey_session_token');
       localStorage.removeItem('onboarding_complete');
       // Intentionally do NOT remove 'qbase-passkeys' here — it holds the
@@ -270,7 +252,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       setNeedsOnboarding(false);
       console.log('[AUTH] Logged out (passkey credential preserved)');
     }
-  }, [isMiniApp, webLogout]);
+  }, [isMiniApp]);
 
   const setUserData = useCallback((userData: Partial<User>) => {
     setUser(prevUser => ({
@@ -363,7 +345,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }
   }, [getAuthToken]);
 
-  // Wire the ref so registerUser / exchangeSiwfForSession can call into
+  // Wire the ref so the sign-in hooks can call into
   // fetchOwnProfileInternal even though it's defined after them.
   useEffect(() => {
     fetchOwnProfileRef.current = fetchOwnProfileInternal;
@@ -439,10 +421,6 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     setUserData,
     getAuthToken,
     addMiniApp,
-    handleWebAuth,
-    authUrl,
-    isAuthPolling,
-    cancelAuth,
     showPasskeyModal,
     loginWithPasskey,
     handlePasskeyAuth,
@@ -470,10 +448,6 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     setUserData,
     getAuthToken,
     addMiniApp,
-    handleWebAuth,
-    authUrl,
-    isAuthPolling,
-    cancelAuth,
     showPasskeyModal,
     loginWithPasskey,
     handlePasskeyAuth,

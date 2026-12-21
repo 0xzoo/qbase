@@ -1,28 +1,18 @@
-// Authentication packages:
-// - @farcaster/quick-auth: Verifies JWT tokens from MiniApp Quick Auth
-// - @farcaster/auth-client: Verifies SIWF signatures from web Auth Kit
+// Mini app sign-in: verifies the Quick Auth JWT a Farcaster client hands the
+// mini app. Web sign-in does not come through here (Sign in with Hypersnap,
+// passkey, Ethereum, World ID each have their own routes); Sign in with
+// Farcaster, with its relay and Optimism RPC, was removed 2026-12-21.
 import { createClient, Errors } from '@farcaster/quick-auth';
-import { createAppClient, viemConnector } from '@farcaster/auth-client';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Env = any;
 
 export class AuthService {
   private client: ReturnType<typeof createClient>;
-  private appClient: ReturnType<typeof createAppClient>;
   private hostname: string;
 
-  private rpcUrl: string;
-
-  constructor(hostname: string, rpcUrl?: string) {
+  constructor(hostname: string) {
     this.client = createClient();
-    this.rpcUrl = rpcUrl || 'https://mainnet.optimism.io';
-    this.appClient = createAppClient({
-      relay: 'https://relay.farcaster.xyz',
-      ethereum: viemConnector({
-        rpcUrl: this.rpcUrl,
-      }),
-    });
     this.hostname = hostname;
   }
 
@@ -43,89 +33,7 @@ export class AuthService {
       }
     }
     
-    const rpcUrl = env.OPTIMISM_RPC_URL;
-    
-    return new AuthService(hostname, rpcUrl);
-  }
-
-  /**
-   * Verify a Sign In With Farcaster (SIWF) message and signature
-   * @param message The SIWF message signed by the user
-   * @param signature The signature from the user
-   * @param nonce The nonce that was used in the message
-   * @returns Object with success flag, fid, and optional error message
-   */
-  async verifySIWFMessage(params: {
-    message: string;
-    signature: string;
-    nonce: string;
-  }): Promise<{ success: boolean; fid?: number; error?: string }> {
-    try {
-      // Parse the message to extract the domain that was actually signed
-      const messageLines = params.message.split('\n');
-      const uriLine = messageLines.find(line => line.startsWith('URI:'));
-      const domainLine = messageLines.find(line => line.includes('wants you to sign in with your Ethereum account'));
-      
-      // Extract domain from the message
-      let extractedDomain = this.hostname; // fallback
-      
-      if (domainLine) {
-        const match = domainLine.match(/^(https?:\/\/[^\s]+)/);
-        if (match) {
-          const url = new URL(match[1]);
-          extractedDomain = url.host;
-        }
-      }
-      
-      if (uriLine) {
-        const match = uriLine.match(/^URI:\s*(https?:\/\/[^\s]+)/);
-        if (match) {
-          const url = new URL(match[1]);
-          extractedDomain = url.host;
-        }
-      }
-      
-      console.log(`[AUTH] Verifying SIWF signature with domain: ${extractedDomain}`);
-
-      // Verify the signature using @farcaster/auth-client
-      // This is the real security - cryptographic verification via RPC
-      const result = await this.appClient.verifySignInMessage({
-        nonce: params.nonce,
-        domain: extractedDomain,
-        message: params.message,
-        signature: params.signature as `0x${string}`,
-        acceptAuthAddress: true,
-      });
-
-      const resultError = (result as any).error;
-      const errorMessage = resultError?.message || resultError?.errCode || JSON.stringify(resultError);
-      console.log('[AUTH] Verification result:', JSON.stringify({
-        success: result.success,
-        fid: result.fid,
-        error: errorMessage,
-        isError: (result as any).isError,
-      }));
-
-      if (!result.success) {
-        console.error('[AUTH] Signature verification failed - details:', {
-          error: errorMessage,
-          errCode: resultError?.errCode,
-          domain: extractedDomain,
-          nonce: params.nonce,
-          messagePreview: params.message.substring(0, 200),
-        });
-        return { success: false, error: errorMessage || 'Invalid signature' };
-      }
-
-      console.log(`[AUTH] ✅ Successfully verified SIWF for FID ${result.fid}`);
-      return {
-        success: true,
-        fid: result.fid,
-      };
-    } catch (e) {
-      console.error('[AUTH] Error verifying SIWF message:', e);
-      return { success: false, error: 'Verification failed' };
-    }
+    return new AuthService(hostname);
   }
 
   /**
