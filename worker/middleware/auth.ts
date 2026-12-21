@@ -19,7 +19,7 @@ export interface AuthResult {
   userKey?: number;
   /** The account id, once the cutover has run. */
   accountId?: number;
-  /** How an account session was opened ('ethereum' | 'world'); absent for Farcaster / passkey. */
+  /** How an account session was opened ('ethereum' | 'world' | 'hypersnap' | 'miniapp'); absent for a mini app token used directly, and for passkeys. */
   via?: string;
   fid?: number;              // the linked Farcaster fid, if any (miniapp, FC port)
   quilAddress?: string;      // Passkey user identity (Quilibrium address)
@@ -99,8 +99,8 @@ async function authenticateCredentials(request: Request, env: Env): Promise<Auth
   if (authHeader && authHeader.startsWith('Bearer ')) {
     const token = authHeader.split(' ')[1];
     
-    // Try JWT first (Quick Auth)
-    const jwtResult = await authService.verifyQuickAuthToken(token);
+    // Try a mini app token first (protocol token or Quick Auth JWT)
+    const jwtResult = await authService.verifyMiniAppToken(token);
     if (jwtResult.valid) {
       return {
         authenticated: true,

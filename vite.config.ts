@@ -41,7 +41,6 @@ export default defineConfig({
             '@farcaster/frame-sdk',
             '@farcaster/miniapp-sdk',
             '@farcaster/miniapp-wagmi-connector',
-            '@farcaster/quick-auth',
             '@farcaster/snap',
           ],
         },

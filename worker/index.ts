@@ -146,8 +146,8 @@ export default {
         const r = await handleAccountRoutes(request, env);
         if (r) return r;
       }
-      // Sign in with Hypersnap + a person's own signer (gasless KEY_ADD)
-      if (url.pathname.startsWith('/api/auth/hypersnap/') || url.pathname.startsWith('/api/hypersnap/')) {
+      // Sign in with Hypersnap (web and mini app) + a person's own signer (gasless KEY_ADD)
+      if (url.pathname.startsWith('/api/auth/hypersnap/') || url.pathname.startsWith('/api/auth/miniapp/') || url.pathname.startsWith('/api/hypersnap/')) {
         const r = await handleHypersnapRoutes(request, env);
         if (r) return r;
       }

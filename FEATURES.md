@@ -47,7 +47,7 @@ Completion airdrops: 4.42M $QQ, shared 1k-slot cohort, D1-deduped; paused since 
 **Cast publishing** — CastRouter on qbase's own Hypersnap node (bots and people sign with keys qbase holds; no third-party signer service);
 text answers cast as replies via queue; anonymous content casts from @4n0n.
 
-**Auth** — Farcaster Quick Auth (miniapp), Sign in with Hypersnap (web: a SIWE
+**Auth** — mini app: the host wallet's signature checked against our Hypersnap node (protocol token → session), Quick Auth as fallback; Sign in with Hypersnap (web: a SIWE
 message from the account's custody address, checked against qbase's node), Quilibrium
 passkey (WebAuthn + Ed448, PRF-wrapped keys). FID is the Users primary key. Web
 signups get a Farcaster account created. Per-IP rate limiting via Durable Object.

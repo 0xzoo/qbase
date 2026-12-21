@@ -1,7 +1,8 @@
 /**
  * useFarcasterMiniAppAuth — encapsulates the Farcaster MiniApp side of
- * AuthContext: detection (`sdk.isInMiniApp()`), Quick Auth token fetch on
- * mount when there's an SDK user context, the four lifecycle SDK event
+ * AuthContext: detection (`sdk.isInMiniApp()`), the sign-in on mount when
+ * there's an SDK user context (`src/lib/miniAppAuth.ts`: a saved session, the
+ * host wallet's signature, or Quick Auth), the four lifecycle SDK event
  * handlers (miniAppAdded/Removed, notifications enabled/disabled) that
  * keep the parent state in sync with what the user does in Warpcast, and
  * the `addMiniApp` action.
@@ -12,6 +13,7 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import { sdk } from '@farcaster/miniapp-sdk';
+import { getMiniAppToken, miniAppFetch } from '../../lib/miniAppAuth';
 import type { User } from './types';
 
 // Module-level — survives React re-mounts triggered by the SDK
@@ -42,7 +44,7 @@ export function useFarcasterMiniAppAuth(deps: MiniAppAuthDeps): FarcasterMiniApp
   const [miniAppAdded, setMiniAppAdded] = useState(false);
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
 
-  // Detection + initial Quick Auth + lifecycle event subscriptions.
+  // Detection + initial sign-in + lifecycle event subscriptions.
   // Empty-deps so this runs exactly once per AuthProvider mount.
   useEffect(() => {
     const checkContext = async () => {
@@ -52,37 +54,13 @@ export function useFarcasterMiniAppAuth(deps: MiniAppAuthDeps): FarcasterMiniApp
 
         if (isMiniAppEnv) {
           const context = await sdk.context;
-          if (context && context.user) {
-            try {
-              const { token } = await sdk.quickAuth.getToken();
-              setUser({
-                username: context.user.username,
-                fid: context.user.fid,
-                pfpUrl: context.user.pfpUrl,
-                displayName: context.user.displayName,
-                quickAuthToken: token,
-              });
-            } catch (tokenError) {
-              console.error('Failed to get Quick Auth token:', tokenError);
-              setUser({
-                username: context.user.username,
-                fid: context.user.fid,
-                pfpUrl: context.user.pfpUrl,
-                displayName: context.user.displayName,
-              });
-            }
-          }
 
           sdk.on('miniAppAdded', async () => {
             setMiniAppAdded(true);
             try {
-              const t = await sdk.quickAuth.getToken();
-              await fetch('/api/miniapp/status', {
+              await miniAppFetch('/api/miniapp/status', {
                 method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                  'Authorization': `Bearer ${t.token}`,
-                },
+                headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ added: true }),
               });
             } catch (error) {
@@ -97,13 +75,9 @@ export function useFarcasterMiniAppAuth(deps: MiniAppAuthDeps): FarcasterMiniApp
           sdk.on('miniAppRemoved', async () => {
             setMiniAppAdded(false);
             try {
-              const t = await sdk.quickAuth.getToken();
-              await fetch('/api/miniapp/status', {
+              await miniAppFetch('/api/miniapp/status', {
                 method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                  'Authorization': `Bearer ${t.token}`,
-                },
+                headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ added: false }),
               });
             } catch (error) {
@@ -114,13 +88,9 @@ export function useFarcasterMiniAppAuth(deps: MiniAppAuthDeps): FarcasterMiniApp
           sdk.on('notificationsEnabled', async () => {
             setNotificationsEnabled(true);
             try {
-              const t = await sdk.quickAuth.getToken();
-              await fetch('/api/miniapp/notifications', {
+              await miniAppFetch('/api/miniapp/notifications', {
                 method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                  'Authorization': `Bearer ${t.token}`,
-                },
+                headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ enabled: true }),
               });
             } catch (error) {
@@ -131,13 +101,9 @@ export function useFarcasterMiniAppAuth(deps: MiniAppAuthDeps): FarcasterMiniApp
           sdk.on('notificationsDisabled', async () => {
             setNotificationsEnabled(false);
             try {
-              const t = await sdk.quickAuth.getToken();
-              await fetch('/api/miniapp/notifications', {
+              await miniAppFetch('/api/miniapp/notifications', {
                 method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                  'Authorization': `Bearer ${t.token}`,
-                },
+                headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ enabled: false }),
               });
             } catch (error) {
@@ -147,6 +113,24 @@ export function useFarcasterMiniAppAuth(deps: MiniAppAuthDeps): FarcasterMiniApp
 
           await sdk.back.enableWebNavigation();
           sdk.actions.ready({ disableNativeGestures: true });
+
+          // Sign in after ready(): the host's splash screen is gone by the
+          // time the wallet may be asked to sign.
+          if (context && context.user) {
+            const miniAppUser = {
+              username: context.user.username,
+              fid: context.user.fid,
+              pfpUrl: context.user.pfpUrl,
+              displayName: context.user.displayName,
+            };
+            try {
+              const token = await getMiniAppToken();
+              setUser({ ...miniAppUser, quickAuthToken: token });
+            } catch (tokenError) {
+              console.error('Mini app sign-in failed:', tokenError);
+              setUser(miniAppUser);
+            }
+          }
         }
       } catch (error) {
         console.error('Error checking MiniApp context:', error);
@@ -159,7 +143,7 @@ export function useFarcasterMiniAppAuth(deps: MiniAppAuthDeps): FarcasterMiniApp
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Fetch persisted miniapp/notification status from KV once we have a JWT.
+  // Fetch persisted miniapp/notification status from KV once we have a token.
   // Module-level dedup flag survives MiniApp re-mounts.
   useEffect(() => {
     if (!isMiniApp || !user?.quickAuthToken) return;

@@ -258,7 +258,7 @@ export function resultSnap(
   // web version via direct share.
   const shareUrl = `${origin}/snap/ca-slate?share&sid=${encodeURIComponent(sid)}`;
   // 'View full result' must launch as a MINI-APP, not open_url. The result
-  // page (/ca-slate/result) fetches the session via sdk.quickAuth.fetch,
+  // page (/ca-slate/result) fetches the session via miniAppFetch,
   // which only has a Farcaster auth token inside the mini-app host. open_url
   // opens a plain in-app browser with no host context, so the auth'd
   // /api/ca-slate/session call 401s and the page hangs. open_mini_app to the

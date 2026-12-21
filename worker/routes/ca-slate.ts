@@ -23,7 +23,6 @@
  */
 
 import { parseSnapRequestCompat } from '../services/snapCompat';
-import { AuthService } from '../services/AuthService';
 import { requireFlexibleAuth } from '../middleware/auth';
 import {
   CA_SLATE_LENGTH,
@@ -307,13 +306,13 @@ async function authenticateFid(
   if (!authHeader?.startsWith('Bearer ')) {
     return jsonResponse({ error: 'Missing Authorization header' }, 401);
   }
-  const token = authHeader.split(' ')[1];
-  const authService = AuthService.fromEnv(env, request.url);
-  const result = await authService.verifyQuickAuthToken(token);
-  if (!result.valid || !result.fid) {
+  // Whatever the mini app holds: its qbase session, a protocol token or a
+  // Quick Auth JWT. All of them resolve to the account's fid.
+  const auth = await requireFlexibleAuth(request, env);
+  if (!auth.authenticated || !auth.fid) {
     return jsonResponse({ error: 'Invalid token' }, 401);
   }
-  return { fid: result.fid };
+  return { fid: Number(auth.fid) };
 }
 
 export async function handleCaSlateApi(

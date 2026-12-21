@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { sdk } from '@farcaster/miniapp-sdk';
+import { miniAppFetch } from '../lib/miniAppAuth';
 import { Loader2, AlertCircle, Copy, Check, ExternalLink } from 'lucide-react';
 import Header from '../components/Header';
 import './ValuesExport.css';
@@ -24,7 +25,7 @@ const ValuesExport: React.FC = () => {
     }
     (async () => {
       try {
-        const res = await sdk.quickAuth.fetch(
+        const res = await miniAppFetch(
           `/api/values/export?sid=${encodeURIComponent(sid)}`,
         );
         if (!res.ok) {

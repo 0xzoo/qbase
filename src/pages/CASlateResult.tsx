@@ -11,6 +11,7 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { sdk } from '@farcaster/miniapp-sdk';
+import { miniAppFetch } from '../lib/miniAppAuth';
 import { Loader2, AlertCircle } from 'lucide-react';
 import Header from '../components/Header';
 import './CASlateResult.css';
@@ -104,7 +105,7 @@ const CASlateResult: React.FC = () => {
     }
     try {
       setPhase('loading');
-      const res = await sdk.quickAuth.fetch(
+      const res = await miniAppFetch(
         `/api/ca-slate/session?sid=${encodeURIComponent(sid)}`,
       );
       if (!res.ok) {

@@ -34,7 +34,6 @@ import { freeTierResult, paidTierResult } from '../services/bartlet/scoring';
 import { runAirdrop, pickRecipientAddress, type AirdropOutcome } from '../services/bartlet/airdrop';
 import { initFarcasterData } from '../services/farcaster';
 import { createQuizCompletion, completionSummary } from './quiz-completions';
-import { AuthService } from '../services/AuthService';
 import { requireFlexibleAuth } from '../middleware/auth';
 import { createPublicClient, http, keccak256, toBytes, type Hex } from 'viem';
 import { base } from 'viem/chains';
@@ -339,13 +338,13 @@ async function authenticateFid(
   if (!authHeader?.startsWith('Bearer ')) {
     return jsonResponse({ error: 'Missing Authorization header' }, 401);
   }
-  const token = authHeader.split(' ')[1];
-  const authService = AuthService.fromEnv(env, request.url);
-  const result = await authService.verifyQuickAuthToken(token);
-  if (!result.valid || !result.fid) {
+  // Whatever the mini app holds: its qbase session, a protocol token or a
+  // Quick Auth JWT. All of them resolve to the account's fid.
+  const auth = await requireFlexibleAuth(request, env);
+  if (!auth.authenticated || !auth.fid) {
     return jsonResponse({ error: 'Invalid token' }, 401);
   }
-  return { fid: result.fid };
+  return { fid: Number(auth.fid) };
 }
 
 const BARTLET_CONTENT_ID = keccak256(toBytes('bartlet'));

@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useRef, useCallb
 import type { ReactNode } from 'react';
 import { sdk } from '@farcaster/miniapp-sdk';
 import { apiClient } from '../lib/apiClient';
+import { getMiniAppToken, clearMiniAppSession } from '../lib/miniAppAuth';
 import { useFarcasterMiniAppAuth, resetMiniAppStatusFetched } from './auth/useFarcasterMiniAppAuth';
 import { usePasskeyAuth } from './auth/usePasskeyAuth';
 import { useAccountAuth, type AccountMethods } from './auth/useAccountAuth';
@@ -170,7 +171,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   }, []);
 
   // Restore session from localStorage on mount (web only — miniapp gets
-  // restored via Quick Auth in useFarcasterMiniAppAuth).
+  // restored by the sign-in in useFarcasterMiniAppAuth).
   useEffect(() => {
     if (!isMiniApp && !isLoading) {
       const savedUser = localStorage.getItem('fc_user');
@@ -190,7 +191,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }
   }, [isMiniApp, isLoading, user]);
 
-  // Guard against double-click → double Quick-Auth on the miniapp branch.
+  // Guard against double-click → double sign-in on the miniapp branch.
   // On the web, signing in is the modal: Hypersnap, passkey, Ethereum, World ID.
   const miniAppAuthInFlight = useRef(false);
   const login = useCallback(async () => {
@@ -198,7 +199,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       if (miniAppAuthInFlight.current) return;
       miniAppAuthInFlight.current = true;
       try {
-        const { token } = await sdk.quickAuth.getToken();
+        const token = await getMiniAppToken({ interactive: true });
         const context = await sdk.context;
         if (context && context.user) {
           setUser({
@@ -216,7 +217,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
           }, token);
         }
       } catch (e) {
-        console.error('MiniApp Quick Auth login failed', e);
+        console.error('MiniApp sign-in failed', e);
       } finally {
         miniAppAuthInFlight.current = false;
       }
@@ -228,6 +229,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const logout = useCallback(() => {
     if (isMiniApp) {
       setUser(null);
+      clearMiniAppSession();
       resetMiniAppStatusFetched();
     } else {
       setUser(null);

@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { sdk } from '@farcaster/miniapp-sdk';
+import { miniAppFetch } from '../lib/miniAppAuth';
 import { useWriteContract, useReadContract, useAccount } from 'wagmi';
 import { erc20Abi, keccak256, toBytes, parseUnits } from 'viem';
 import { base } from 'wagmi/chains';
@@ -94,7 +94,7 @@ const BartletUnlock: React.FC = () => {
     if (!sid) return;
     try {
       setPhase('loading');
-      const res = await sdk.quickAuth.fetch(
+      const res = await miniAppFetch(
         `${BACKEND}/api/bartlet/session?sid=${encodeURIComponent(sid)}`
       );
       if (!res.ok) {
@@ -117,7 +117,7 @@ const BartletUnlock: React.FC = () => {
   }, [sid]);
 
   const fetchUnlockResult = async (sessionId: string) => {
-    const res = await sdk.quickAuth.fetch(`${BACKEND}/api/bartlet/unlock`, {
+    const res = await miniAppFetch(`${BACKEND}/api/bartlet/unlock`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ sid: sessionId, txHash: '0x0' }),
@@ -170,7 +170,7 @@ const BartletUnlock: React.FC = () => {
 
       // Step 3: Verify on server
       setPhase('verifying');
-      const res = await sdk.quickAuth.fetch(`${BACKEND}/api/bartlet/unlock`, {
+      const res = await miniAppFetch(`${BACKEND}/api/bartlet/unlock`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sid, txHash }),
