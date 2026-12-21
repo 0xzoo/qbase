@@ -154,6 +154,8 @@ describe('KEY_ADD wire format', () => {
 
 interface FakeNode {
   custody: Map<number, string>;
+  /** address → the fid that verified it (not its custody address). */
+  verified: Map<string, number>;
   nonce: Map<number, number>;
   signers: Map<string, { expiresAt?: number }>;
   submitted: Uint8Array[];
@@ -164,7 +166,7 @@ interface FakeNode {
 }
 
 function fakeNode(): FakeNode {
-  return { custody: new Map(), nonce: new Map(), signers: new Map(), submitted: [], submitStatus: 200, submitBody: '{}', mergeOnSubmit: true };
+  return { custody: new Map(), verified: new Map(), nonce: new Map(), signers: new Map(), submitted: [], submitStatus: 200, submitBody: '{}', mergeOnSubmit: true };
 }
 
 function installNode(node: FakeNode) {
@@ -189,10 +191,18 @@ function installNode(node: FakeNode) {
         if (!s) return notFound('Active signer not found');
         return json({ signer: { source: 'SIGNER_SOURCE_OFFCHAIN', key: q.get('signer'), fid: q.get('fid'), ...(s.expiresAt ? { expiresAt: s.expiresAt } : {}) } });
       }
-      case '/v1/fidByAddress': {
-        const hit = [...node.custody].find(([fid, a]) => a === q.get('address') && fid < 2 ** 32);
-        return hit ? json({ matches: [{ fid: hit[0], isCustody: true, isVerified: false }] }) : notFound('no fid found for address');
+      // As the node answers (hs1 0.17.23): the holder of a custody address, or
+      // the account that merely verified the address, with its own custody.
+      case '/v2/farcaster/user/custody-address': {
+        const asked = q.get('custody_address');
+        const hit = [...node.custody].find(([fid, a]) => a === asked && fid < 2 ** 32);
+        if (hit) return json({ user: { object: 'user', fid: hit[0], username: `u${hit[0]}`, custody_address: hit[1] } });
+        const verifier = asked ? node.verified.get(asked) : undefined;
+        if (verifier !== undefined) return json({ user: { object: 'user', fid: verifier, username: `u${verifier}`, custody_address: node.custody.get(verifier) } });
+        return json({ message: 'No user found for this custody address' }, 404);
       }
+      case '/v1/fidByAddress':
+        throw new Error('fidByAddress takes 13 s or more for an unknown address: do not call it');
       case '/v1/nativeAccount': {
         const hit = [...node.custody].find(([fid, a]) => a === q.get('custody') && fid >= 2 ** 32);
         return hit ? json({ fid: String(hit[0]), custodyAddress: hit[1] }) : notFound('no native account');
@@ -440,6 +450,13 @@ describe('GaslessSignerService', () => {
     node.custody.set(777, custody.address.toLowerCase());
     expect(await fidsOfCustody(testEnv(), custody.address)).toEqual([777, fid]);
     expect(await fidsOfCustody(testEnv(), privateKeyToAccount(generatePrivateKey()).address)).toEqual([]);
+  });
+
+  it('fidsOfCustody does not list an account for an address it only verified', async () => {
+    const wallet = privateKeyToAccount(generatePrivateKey()).address.toLowerCase();
+    node.custody.set(778, custody.address.toLowerCase());
+    node.verified.set(wallet, 778);
+    expect(await fidsOfCustody(testEnv(), wallet)).toEqual([]);
   });
 
   it('the cast router publishes as the person through Hypersnap, signed by their key', async () => {

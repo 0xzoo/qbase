@@ -131,20 +131,25 @@ export async function custodyAddressOf(env: Env, fid: number): Promise<string | 
 /**
  * The accounts an address is the custody address of. Usually one; an address
  * can hold a legacy account and have registered a native one as well.
+ *
+ * Not `/v1/fidByAddress`: for an address with no account the node scans for
+ * 13–19 s before answering "not found" (hs1 and Haatz, 0.17.23), past the
+ * read timeout on both, so a person who connected the wrong wallet was told
+ * the node was down. `/v2/farcaster/user/custody-address` answers in ~0.2 s
+ * either way. It also matches a verified address, so the custody address it
+ * returns is compared with the one asked about.
  */
 export async function fidsOfCustody(env: Env, address: string): Promise<number[]> {
   const addr = address.toLowerCase();
-  const [legacy, native] = await Promise.all([
-    nodeJson(env, `/v1/fidByAddress?address=${addr}`),
+  const [holder, native] = await Promise.all([
+    nodeJson(env, `/v2/farcaster/user/custody-address?custody_address=${addr}`),
     nodeJson(env, `/v1/nativeAccount?custody=${addr}`),
   ]);
-  if (legacy.status >= 500 && native.status >= 500) throw new SignerRequestError('node_unavailable', 503);
+  if (holder.status >= 500 && native.status >= 500) throw new SignerRequestError('node_unavailable', 503);
   const fids = new Set<number>();
-  if (legacy.status === 200 && Array.isArray(legacy.body?.matches)) {
-    for (const m of legacy.body.matches) {
-      const fid = parseFid(m?.fid);
-      if (fid !== null && m?.isCustody === true) fids.add(fid);
-    }
+  if (holder.status === 200 && String(holder.body?.user?.custody_address ?? '').toLowerCase() === addr) {
+    const fid = parseFid(holder.body.user.fid);
+    if (fid !== null) fids.add(fid);
   }
   if (native.status === 200 && String(native.body?.custodyAddress ?? '').toLowerCase() === addr) {
     const fid = parseFid(native.body?.fid);
