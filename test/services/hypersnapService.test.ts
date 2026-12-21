@@ -81,3 +81,50 @@ describe('HypersnapService.getChannel', () => {
     expect(await svc.getChannel('nope')).toBeNull();
   });
 });
+
+describe('HypersnapService conversation reads', () => {
+  // The shape hs1 and Haatz return (0.17.23): replies nested under the root
+  // cast, every hash without its 0x.
+  const ROOT = '3f2f477f61304c97bbea1c15779848ead9b2c1e2';
+  const REPLY = 'F5FFC78F11660FF06041E94F42F96BC43DDB9643';
+  const nodeConversation = {
+    conversation: {
+      cast: {
+        hash: ROOT, text: 'question', author: { fid: 514282 }, timestamp: '2026-04-03T23:00:00.000Z',
+        direct_replies: [
+          { hash: REPLY, parent_hash: ROOT, text: 'an answer', author: { fid: '4294967296', username: 'native' }, timestamp: '2026-04-03T23:13:00.000Z', direct_replies: [] },
+        ],
+      },
+    },
+  };
+
+  it('reads direct replies from under the root cast, with stored-form hashes', async () => {
+    const { impl, calls } = fakeFetch(() => json(nodeConversation));
+    const svc = new HypersnapService({ endpoint: 'https://haatz.test', fetchImpl: impl });
+
+    for (const replies of [await svc.getCastRepliesByParent(`0x${ROOT}`), await svc.getReplies(`0x${ROOT}`)]) {
+      expect(replies).toEqual([{
+        hash: `0x${REPLY.toLowerCase()}`, parent_hash: `0x${ROOT}`, parent_url: null, embeds: [],
+        text: 'an answer', author: { fid: 4294967296, username: 'native' }, timestamp: '2026-04-03T23:13:00.000Z',
+      }]);
+    }
+    expect(calls[0].url.pathname).toBe('/v2/farcaster/cast/conversation');
+  });
+
+  it('still reads a top-level replies list, and an empty or missing conversation is no replies', async () => {
+    const flat = new HypersnapService({ endpoint: 'https://haatz.test', fetchImpl: fakeFetch(() => json({ replies: [{ cast: { hash: '0xAB', parent_hash: '0xCD', author: { fid: 7 } } }] })).impl });
+    expect((await flat.getCastRepliesByParent('0xcd')).map(r => [r.hash, r.parent_hash])).toEqual([['0xab', '0xcd']]);
+
+    const none = new HypersnapService({ endpoint: 'https://haatz.test', fetchImpl: fakeFetch(() => json({ conversation: { cast: { hash: ROOT, direct_replies: [] } } })).impl });
+    expect(await none.getCastRepliesByParent(`0x${ROOT}`)).toEqual([]);
+
+    const missing = new HypersnapService({ endpoint: 'https://haatz.test', fetchImpl: fakeFetch(() => json({ message: 'Cast not found' }, 404)).impl });
+    expect(await missing.getCastRepliesByParent(`0x${ROOT}`)).toEqual([]);
+    expect(await missing.getCastByHash(`0x${ROOT}`)).toBeNull();
+  });
+
+  it('getCastByHash returns the hash in stored form', async () => {
+    const svc = new HypersnapService({ endpoint: 'https://haatz.test', fetchImpl: fakeFetch(() => json({ cast: { hash: ROOT, text: 'q', author: { fid: 3 } } })).impl });
+    expect(await svc.getCastByHash(`0x${ROOT}`)).toMatchObject({ hash: `0x${ROOT}`, parent_hash: null, author: { fid: 3 } });
+  });
+});

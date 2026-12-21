@@ -197,16 +197,14 @@ export class HypersnapService {
     const res = await this.get(
       `/v2/farcaster/cast/conversation?identifier=${encodeURIComponent(castHash)}&type=hash&reply_depth=1&limit=${limit}`,
     );
-    const direct = res?.replies ?? [];
-    return direct.map((r: any) => normalizeCast(r.cast ?? r));
+    return directReplies(res);
   }
 
   async getCastRepliesByParent(parentHash: string, limit = 50): Promise<HypersnapCast[]> {
     const res = await this.get(
       `/v2/farcaster/cast/conversation?identifier=${encodeURIComponent(parentHash)}&type=hash&reply_depth=1&limit=${limit}`,
     );
-    const replies = res?.replies ?? [];
-    return replies.map((r: any) => normalizeCast(r.cast ?? r));
+    return directReplies(res);
   }
 
   // Hypersnap's cast/conversation and cast?type=hash endpoints return
@@ -249,13 +247,33 @@ export class HypersnapService {
 // Normalizers
 // ---------------------------------------------------------------------------
 
+/**
+ * The direct replies in a `/v2/farcaster/cast/conversation` answer. The node
+ * nests them under the root cast (`conversation.cast.direct_replies`); a
+ * top-level `replies` list is read too, for a node that answers that way.
+ */
+function directReplies(res: any): HypersnapCast[] {
+  const list = res?.conversation?.cast?.direct_replies ?? res?.replies ?? [];
+  return Array.isArray(list) ? list.map((r: any) => normalizeCast(r.cast ?? r)) : [];
+}
+
+/**
+ * Cast hashes as qbase stores them: lowercase with `0x`. The node's /v2 layer
+ * returns them bare, and a bare hash never equals a stored one.
+ */
+function normalizeHash(h: unknown): string {
+  if (typeof h !== 'string' || !h) return '';
+  const hex = h.toLowerCase();
+  return hex.startsWith('0x') ? hex : `0x${hex}`;
+}
+
 function normalizeCast(c: any): HypersnapCast {
   return {
-    hash: c.hash ?? '',
+    hash: normalizeHash(c.hash),
     // Native accounts' FIDs arrive as decimal strings; keep them numbers here.
     author: { fid: parseFid(c.author?.fid) ?? 0, username: c.author?.username },
     text: c.text ?? '',
-    parent_hash: c.parent_hash ?? null,
+    parent_hash: c.parent_hash ? normalizeHash(c.parent_hash) : null,
     parent_url: c.parent_url ?? null,
     embeds: c.embeds ?? [],
     timestamp: c.timestamp ?? '',
